@@ -25,7 +25,7 @@ Starting a run named `maxrun7`:
 1. Picks the first free block of four ports from 18000 up (web, management, game, gateway; the next run gets 18010).
 2. Builds `runs/maxrun7/engine/` (in this repo, gitignored) with empty player saves and sqlite, and symlinks to rs-sdk's cache (`data/pack`), config, maps and browser client bundle. The engine settings come from rs-sdk's `server/engine/.env` and `data/config/world.json`, the same as its shared local server, except the tick rate if you set one.
 3. Writes `<rs-sdk>/bots/maxrun7/bot.env` pointing at that engine and gateway with a random password, so `bun sdk/cli.ts maxrun7` and scripts work as usual.
-4. Starts the client: the headless lite runner, or a dedicated Chrome window with background throttling off.
+4. Starts the headless lite runner, which plays for the whole run. If you picked the browser client, it also opens a Chrome window that watches.
 5. If you gave a script, runs it in the rs-sdk folder once the player is in game, with the run's bot.env loaded into its environment (`BOT_USERNAME`, `PASSWORD`, `GATEWAY_URL`, plus `RUN_ID` and `RUN_DIR`).
 
 The pages copy the 2004 RuneScape website (the rs-sdk hiscores page and the Lost City title page). Shared styles are in `rs.css`; the images (skill icons, stone textures, the hiscores frame) are served from rs-sdk's `server/engine/public/img` at `/img/`, so this repo doesn't carry copies.
@@ -48,11 +48,15 @@ The ticks in `finished.json` are the tick the level was reached. Shutting down t
 
 ## Clients
 
-Watch (or clicking a headless row) opens the run in Chrome. The browser logs in over the top of the headless client using the engine's session takeover, so the player never leaves the world: no logout, no save and reload, and timers, queues or combat in progress carry on. The headless client gets sent to the title screen and exits. Headless does the reverse and closes the Chrome window. Closing the Chrome window yourself also hands the run back to headless.
+The headless client always plays. Watch (or clicking a headless row) opens a Chrome window that only watches, and Close (or closing the window) shuts it again. Neither touches the headless client or the script, so switching costs no ticks: the bot acts on every tick while a browser attaches, watches and leaves.
+
+This works because the engine runs with `BROWSER_VIEW_ONLY=true`. A browser login for a player already in the world attaches as a second client of that player. It gets every packet the headless client gets (each encoded with its own cipher), and the engine discards whatever it sends, so it can't move, click or log the player out. When it attaches, the engine sends it the player's varps, stats, tabs, open interfaces and so on, and restarts player, npc and zone tracking for both clients. For the headless client that means one tick in which every npc is removed and added again and its own player is placed on the tile it is already on. Game state doesn't change: no interface closes, no script or timer runs, and movement is untouched. The engine also refuses the browser's `/gateway` connection, because the gateway allows one client per bot and would ask the headless client to disconnect. A browser that tries to watch while the headless client is offline gets "could not complete login".
+
+Chrome itself costs wall-clock time on a busy machine. At 20 ms ticks the engine uses most of a core, and while Chrome loads the client (about 3 seconds) and renders, the world can drop from 50 to 20 to 40 ticks a second for a moment. Those ticks are slower, not lost: tick counts and the bot's actions per tick are unchanged.
+
+Runs started before this (maxrun7 and older) have no view-only support in their engine, so Watch there still hands the session to the browser by takeover. That costs a few seconds of ticks with no script control.
 
 The Chrome window opens `http://localhost:7790/watch/<name>`: the game client in a frame, with a stats panel beside it that updates every 0.6s. It shows player ticks, world tick and ticks/s, total level against 1,881 with the XP left to max, and each skill's level (with any boost or drain), XP and progress to 99. XP uses rs-sdk's faster curve, where 99 is 998,458 XP. Per-skill stats need the engine's `/run/status` from patch 2 in `patches/rs-sdk-engine.patch`; runs on an older engine show the totals only.
-
-Keep the Chrome window visible while watching. The browser client only finishes forced moves (agility pipes, some gates) while it renders.
 
 ## Pause
 
@@ -60,7 +64,7 @@ Pause stops the world at the current tick: no game logic runs and both counters 
 
 Two limits:
 
-- Client switches need a login, and logins only complete while the world ticks, so resume before switching.
+- Watch needs a login, and logins only complete while the world ticks, so resume before opening a browser. A browser that is already watching stays connected through a pause, and Close works while paused.
 - Scripts that wait with wall-clock timeouts (most `bot.*` methods take one) see all the paused time pass at once on resume, so a call that was mid-wait when you paused can time out.
 
 ## Stop and remove
@@ -74,4 +78,5 @@ All in `patches/rs-sdk-engine.patch`:
 - `World.paused` and the paused cycle in `server/engine/src/engine/World.ts`.
 - `STOP_AT_TOTAL_LEVEL` (`max` or a number; unset means off, so the shared server never stops itself) and `World.checkStopAtTotalLevel`, which runs at the end of every tick.
 - `GET /run/status` (tick, pause, players, stop target, finish result), `POST /run/pause` and `POST /run/resume` on the management port (`server/engine/src/web/index.ts`).
-- The engine's `/gateway` proxy honours `AGENT_PORT` instead of always using 7780 (`server/engine/src/web/websocket.ts`). The browser client reaches its gateway through that proxy.
+- The engine's `/gateway` proxy honours `AGENT_PORT` instead of always using 7780 (`server/engine/src/web/websocket.ts`).
+- `BROWSER_VIEW_ONLY`: browser sockets (the ones that send an `Origin` header) become view-only clients (`NetworkPlayer.attachViewer`, `Player.writeClientState`, the view-only branch at the top of `World.processLogins`), and `/gateway` refuses connections. `/run/status` reports each player's `viewers`.

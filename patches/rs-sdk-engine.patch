@@ -1,7 +1,7 @@
 From 4717f3f8186be91360f4814105f3d127a8bc444f Mon Sep 17 00:00:00 2001
 From: Jake Wilson <jake@jakewilson.org>
 Date: Mon, 14 Dec 2026 15:58:02 -0500
-Subject: [PATCH 1/2] Engine support for rs-speedrun: pause, run status, stop
+Subject: [PATCH 1/3] Engine support for rs-speedrun: pause, run status, stop
  at total level
 
 - World.paused: the cycle skips all game logic and keeps currentTick
@@ -275,7 +275,7 @@ index 14eaa00..cfd583d 100644
 From 6d0c6b1bffedc313976d180264d21207d68e0c4f Mon Sep 17 00:00:00 2001
 From: Jake Wilson <jake@jakewilson.org>
 Date: Mon, 14 Dec 2026 16:09:26 -0500
-Subject: [PATCH 2/2] rs-speedrun: per-skill stats in /run/status
+Subject: [PATCH 2/3] rs-speedrun: per-skill stats in /run/status
 
 Each player now carries stats: name, base level, current (boosted or
 drained) level and XP for every enabled skill, plus xpFor99 at the top
@@ -319,6 +319,354 @@ index bd5a4d2..c4b020b 100644
          stopAtTotalLevel: World.stopAtTotalLevel,
          finished: World.finished,
          players
+-- 
+2.50.1 (Apple Git-155)
+
+
+From 580e9b6b294067ef842ae8053d91df5dd040a77b Mon Sep 17 00:00:00 2001
+From: Jake Wilson <jake@jakewilson.org>
+Date: Mon, 14 Dec 2026 16:39:54 -0500
+Subject: [PATCH 3/3] rs-speedrun: view-only browser clients
+ (BROWSER_VIEW_ONLY)
+
+With BROWSER_VIEW_ONLY=true a browser login for a player already in the
+world no longer takes the session. It attaches as a second client that
+gets every packet the playing client gets (encoded per socket, since
+each has its own ISAAC cipher) and whose input is discarded. The
+playing client and its SDK script keep running, so opening or closing a
+browser costs the bot no ticks.
+
+On attach the viewer gets the player's client state (varps, stats,
+tabs, open interfaces, player ops, client sync script output) without
+the game-state changes onTakeover makes, and player, npc and zone
+tracking restarts for both clients so they decode the same stream.
+Viewers get a logout when the player is removed; a takeover of the
+playing client leaves them attached. The /gateway proxy refuses
+connections in this mode so the browser page can't make the gateway
+disconnect the headless client. Browser sockets are told apart by the
+Origin header, which browsers always send on a websocket handshake and
+Bun's client doesn't. /run/status reports each player's viewer count.
+
+Off by default; the shared server is unaffected.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ server/engine/src/engine/World.ts             | 19 +++++
+ .../engine/src/engine/entity/NetworkPlayer.ts | 85 ++++++++++++++++++-
+ server/engine/src/engine/entity/Player.ts     | 48 +++++++++++
+ server/engine/src/server/ClientSocket.ts      |  2 +
+ server/engine/src/util/Environment.ts         |  4 +
+ server/engine/src/web/index.ts                |  6 +-
+ server/engine/src/web/websocket.ts            | 11 ++-
+ 7 files changed, 169 insertions(+), 6 deletions(-)
+
+diff --git a/server/engine/src/engine/World.ts b/server/engine/src/engine/World.ts
+index a41d657..fd6e07f 100644
+--- a/server/engine/src/engine/World.ts
++++ b/server/engine/src/engine/World.ts
+@@ -1040,6 +1040,22 @@ class World {
+                 continue;
+             }
+ 
++            // rs-speedrun: a view-only browser watches the player already in the
++            // world; it never takes the session, reconnect or not
++            if (player instanceof NetworkPlayer && player.client.viewOnly) {
++                const target = this.getPlayerByUsername(player.username);
++                if (target instanceof NetworkPlayer && isClientConnected(target)) {
++                    target.attachViewer(player.client);
++                    target.addSessionLog(LoggerEventType.ENGINE, 'View-only client attached', player.client.uuid);
++                    console.log(`[rs-speedrun] view-only client attached to ${target.username} at tick ${this.currentTick}`);
++                } else {
++                    // nothing to watch yet: "could not complete login", try again later
++                    player.client.send(Uint8Array.from([13]));
++                    player.client.close();
++                }
++                continue;
++            }
++
+             // reconnect a new socket with player in the world
+             if (player.reconnecting) {
+                 for (const other of this.playerLoop.all()) {
+@@ -1959,6 +1975,9 @@ class World {
+         }
+ 
+         console.warn(`[LOGOUT DEBUG] Server removePlayer() called for ${player.username}`);
++        if (player instanceof NetworkPlayer) {
++            player.closeViewers();
++        }
+         if (isClientConnected(player)) {
+             player.logout();
+             player.client.close();
+diff --git a/server/engine/src/engine/entity/NetworkPlayer.ts b/server/engine/src/engine/entity/NetworkPlayer.ts
+index c4b3935..cbf3100 100644
+--- a/server/engine/src/engine/entity/NetworkPlayer.ts
++++ b/server/engine/src/engine/entity/NetworkPlayer.ts
+@@ -1,4 +1,5 @@
+ import * as rsbuf from '#/network/rsbuf/index.js';
++import { PlayerInfoProt } from '#/network/rsbuf/index.js';
+ 
+ import InvType from '#/cache/config/InvType.js';
+ import { CoordGrid } from '#/engine/CoordGrid.js';
+@@ -44,6 +45,12 @@ export class NetworkPlayer extends Player {
+     userPath: number[] = [];
+     opcalled: boolean = false;
+ 
++    // rs-speedrun (BROWSER_VIEW_ONLY): sockets that get every packet this player's
++    // client gets and whose input is thrown away. `client` keeps playing.
++    viewers: ClientSocket[] = [];
++    // while set, write() goes to this socket only (state a new viewer needs)
++    private writeOnly: ClientSocket | null = null;
++
+     constructor(username: string, username37: bigint, hash64: bigint, client: ClientSocket) {
+         super(username, username37, hash64);
+ 
+@@ -56,6 +63,13 @@ export class NetworkPlayer extends Player {
+         this.userPath = [];
+         this.opcalled = false;
+ 
++        if (this.viewers.length > 0) {
++            this.viewers = this.viewers.filter(viewer => viewer.state === 1);
++            for (const viewer of this.viewers) {
++                viewer.in.pos = 0; // a viewer never acts
++            }
++        }
++
+         if (!isClientConnected(this)) {
+             return false;
+         }
+@@ -189,8 +203,21 @@ export class NetworkPlayer extends Player {
+     }
+ 
+     writeInner(message: ServerGameMessage): void {
+-        const client = this.client;
++        if (this.writeOnly) {
++            this.writeTo(this.writeOnly, message);
++            return;
++        }
+ 
++        this.writeTo(this.client, message);
++        for (let i = 0; i < this.viewers.length; i++) {
++            if (this.viewers[i].state === 1) {
++                this.writeTo(this.viewers[i], message);
++            }
++        }
++    }
++
++    // each socket has its own ISAAC cipher, so every packet is encoded per socket
++    private writeTo(client: ClientSocket, message: ServerGameMessage): void {
+         const encoder: ServerGameMessageEncoder<ServerGameMessage> | undefined = ServerGameProtRepository.getEncoder(message);
+         if (!encoder) {
+             printError(`No encoder for ${message.constructor.name}`);
+@@ -223,13 +250,65 @@ export class NetworkPlayer extends Player {
+             buf.psize2(buf.pos - start);
+         }
+ 
+-        this.client.send(buf.data.subarray(0, buf.pos));
++        client.send(buf.data.subarray(0, buf.pos));
+         World.cycleStats[WorldStat.BANDWIDTH_OUT] += buf.pos;
+     }
+ 
+     override logout() {
+         console.warn(`[LOGOUT DEBUG] NetworkPlayer.logout() sending LOGOUT packet for ${this.username}`);
+-        this.writeInner(new Logout());
++        // the playing client only: a takeover logs out the old client, viewers stay
++        this.writeTo(this.client, new Logout());
++    }
++
++    // rs-speedrun: attach a browser that watches this player while `client` keeps
++    // playing. Nothing about the game changes: no modal is closed, no script or
++    // timer runs, no packet from the viewer is ever read.
++    attachViewer(viewer: ClientSocket): void {
++        viewer.player = this;
++        viewer.state = 1;
++        viewer.send(Uint8Array.from([2, Math.min(this.staffModLevel, 2), 1]));
++        this.viewers.push(viewer);
++
++        this.writeOnly = viewer;
++        try {
++            this.writeClientState();
++            if ((this.modalState & ModalState.MAIN) !== ModalState.NONE && (this.modalState & ModalState.SIDE) !== ModalState.NONE) {
++                this.write(new IfOpenMainSide(this.modalMain, this.modalSide));
++            } else if ((this.modalState & ModalState.MAIN) !== ModalState.NONE) {
++                this.write(new IfOpenMain(this.modalMain));
++            } else if ((this.modalState & ModalState.CHAT) !== ModalState.NONE) {
++                this.write(new IfOpenChat(this.modalChat));
++            } else if ((this.modalState & ModalState.SIDE) !== ModalState.NONE) {
++                this.write(new IfOpenSide(this.modalSide));
++            }
++            if (this.overlay !== -1) {
++                this.write(new IfOpenOverlay(this.overlay));
++            }
++            this.write(new UpdateRunWeight(Math.trunc(this.runweight / 1000)));
++        } finally {
++            this.writeOnly = null;
++        }
++
++        // Player, npc and zone updates are encoded once and sent to every socket, so
++        // the playing client restarts tracking with the viewer: this tick it gets the
++        // same scene again (npcs re-added, its own player placed on the tile it is on).
++        rsbuf.cleanupPlayerBuildArea(this.slot);
++        this.buildArea.clear(true);
++        this.buildArea.rebuildNormal(true);
++        this.refreshInvs();
++        this.masks |= this.entitymask | PlayerInfoProt.APPEARANCE;
++        this.tele = true;
++        this.jump = true;
++    }
++
++    closeViewers(): void {
++        for (const viewer of this.viewers) {
++            if (viewer.state === 1) {
++                this.writeTo(viewer, new Logout());
++                viewer.close();
++            }
++        }
++        this.viewers = [];
+     }
+ 
+     override terminate() {
+diff --git a/server/engine/src/engine/entity/Player.ts b/server/engine/src/engine/entity/Player.ts
+index 6ff9779..217ed24 100644
+--- a/server/engine/src/engine/entity/Player.ts
++++ b/server/engine/src/engine/entity/Player.ts
+@@ -688,6 +688,54 @@ export default class Player extends PathingEntity {
+         }
+     }
+ 
++    // rs-speedrun: what a fresh client needs to draw this player, sent without
++    // changing game state (onTakeover closes modals and resets movement). Used for
++    // view-only clients, see NetworkPlayer.attachViewer.
++    writeClientState() {
++        this.write(new ChatFilterSettings(this.publicChat, this.privateChat, this.tradeDuel));
++        if (Environment.friend.enabled) {
++            this.write(new FriendlistLoaded(1));
++        } else {
++            this.write(new FriendlistLoaded(2));
++            this.write(new UpdateIgnoreList([]));
++        }
++        this.write(new UpdatePid(this.slot, this.members));
++        this.write(new ResetClientVarCache());
++        for (let varp = 0; varp < this.vars.length; varp++) {
++            const type = VarPlayerType.get(varp);
++            const value = this.vars[varp];
++            if (type.transmit) {
++                this.writeVarp(varp, value);
++            }
++        }
++        if (World.isPendingShutdown) {
++            this.write(new UpdateRebootTimer(World.shutdownTicksRemaining));
++        }
++        for (let i = 0; i < this.tabs.length; i++) {
++            this.write(new IfSetTab(this.tabs[i], i));
++        }
++        for (let i = 0; i < this.stats.length; i++) {
++            this.write(new UpdateStat(i, this.stats[i], this.levels[i]));
++        }
++        this.write(new UpdateRunEnergy(this.runenergy));
++        this.write(new ResetAnims());
++        for (let op = 0; op < this.playerOps.length; op++) {
++            const entry = this.playerOps[op];
++            if (entry) {
++                this.write(new SetPlayerOp(op, entry.value, entry.primary));
++            }
++        }
++        this.write(new MinimapToggle(this.minimapState));
++        if (World.gameMap.isMulti(CoordGrid.packCoord(this.level, (this.x >> 3) << 3, (this.z >> 3) << 3))) {
++            this.write(new SetMultiway(true));
++        }
++        // camera, quest list, bonuses, weapon tab, music: client packets only
++        const sync = ScriptProvider.getByName('[proc,login_client_sync]');
++        if (sync) {
++            ScriptRunner.execute(ScriptRunner.init(sync, this, null, [this.tabs[0] !== -1 ? 1 : 0]));
++        }
++    }
++
+     triggerMapzone(x: number, z: number) {
+         // todo: getByTrigger needs more bits to lookup by coord
+         const trigger = ScriptProvider.getByName(`[mapzone,0_${x >> 6}_${z >> 6}]`);
+diff --git a/server/engine/src/server/ClientSocket.ts b/server/engine/src/server/ClientSocket.ts
+index edee06d..1ef96d6 100644
+--- a/server/engine/src/server/ClientSocket.ts
++++ b/server/engine/src/server/ClientSocket.ts
+@@ -13,6 +13,8 @@ export default abstract class ClientSocket {
+ 
+     state = 0;
+     player: NetworkPlayer | null = null;
++    // rs-speedrun (BROWSER_VIEW_ONLY): this socket can only watch a player
++    viewOnly = false;
+     encryptor: Isaac | null = null;
+     decryptor: Isaac | null = null;
+ 
+diff --git a/server/engine/src/util/Environment.ts b/server/engine/src/util/Environment.ts
+index 19e3cc6..b9413ec 100644
+--- a/server/engine/src/util/Environment.ts
++++ b/server/engine/src/util/Environment.ts
+@@ -63,6 +63,10 @@ export default {
+     // rs-speedrun: shut the server down at the end of the tick a player reaches this
+     // total level. 'max' means 99 in every stat; unset or 0 turns the check off.
+     STOP_AT_TOTAL_LEVEL: process.env.STOP_AT_TOTAL_LEVEL ?? '',
++    // rs-speedrun: browsers only watch. A browser login attaches to the player as a
++    // view-only second client and the headless client keeps playing; /gateway refuses
++    // browsers so the page can't take the bot's gateway session.
++    BROWSER_VIEW_ONLY: tryParseBoolean(process.env.BROWSER_VIEW_ONLY, false),
+     HISCORES_HIDDEN_NAMES: (process.env.HISCORES_HIDDEN_NAMES || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean),
+     BANNED_USERNAME_WORDS: (process.env.BANNED_USERNAME_WORDS || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean)
+ };
+diff --git a/server/engine/src/web/index.ts b/server/engine/src/web/index.ts
+index c4b020b..94f7902 100644
+--- a/server/engine/src/web/index.ts
++++ b/server/engine/src/web/index.ts
+@@ -2,7 +2,7 @@ import { handleMarket } from './pages/market.js';
+ import { register } from 'prom-client';
+ import Environment from '#/util/Environment.js';
+ import World from '#/engine/World.js';
+-import { isClientConnected } from '#/engine/entity/NetworkPlayer.js';
++import { isClientConnected, NetworkPlayer } from '#/engine/entity/NetworkPlayer.js';
+ import { MAX_TOTAL_LEVEL, PlayerStatEnabled, PlayerStatNameMap, totalLevel } from '#/engine/entity/PlayerStat.js';
+ import { getExpByLevel } from '#/engine/entity/Player.js';
+ import { toSafeName } from '#/util/JString.js';
+@@ -374,7 +374,9 @@ function getRunStatus() {
+             x: player.x,
+             z: player.z,
+             level: player.level,
+-            connected: isClientConnected(player)
++            connected: isClientConnected(player),
++            // view-only browser clients watching this player (BROWSER_VIEW_ONLY)
++            viewers: player instanceof NetworkPlayer ? player.viewers.filter(v => v.state === 1).length : 0
+         });
+     }
+     return {
+diff --git a/server/engine/src/web/websocket.ts b/server/engine/src/web/websocket.ts
+index cfd583d..c596c30 100644
+--- a/server/engine/src/web/websocket.ts
++++ b/server/engine/src/web/websocket.ts
+@@ -32,6 +32,11 @@ export function handleWebSocketUpgrade(
+ 
+     // Gateway SDK WebSocket proxy endpoint
+     if (url.pathname === '/gateway' || url.pathname === '/gateway/') {
++        // view-only browsers must not register as the bot: the gateway would ask the
++        // headless client to disconnect. SDK scripts connect to the gateway directly.
++        if (Environment.BROWSER_VIEW_ONLY) {
++            return new Response('gateway proxy disabled (BROWSER_VIEW_ONLY)', { status: 403 });
++        }
+         const upgraded = server.upgrade(req, {
+             data: {
+                 client: new WSClientSocket(),
+@@ -70,9 +75,13 @@ export function handleWebSocketUpgrade(
+ 
+     // Regular client WebSocket
+     if (url.pathname === '/' || url.pathname === '/bot' || url.pathname === '/bot/') {
++        const client = new WSClientSocket();
++        // Browsers always send Origin on a websocket handshake; Bun's client (the
++        // headless runner) doesn't.
++        client.viewOnly = Environment.BROWSER_VIEW_ONLY && req.headers.has('origin');
+         const upgraded = server.upgrade(req, {
+             data: {
+-                client: new WSClientSocket(),
++                client,
+                 remoteAddress: getIp(req)
+             }
+         });
 -- 
 2.50.1 (Apple Git-155)
 

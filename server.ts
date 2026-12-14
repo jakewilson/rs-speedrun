@@ -21,8 +21,10 @@ for (const [file, problem] of required) {
         process.exit(1);
     }
 }
-if (!fs.readFileSync(path.join(RS_SDK, 'server/engine/src/util/Environment.ts'), 'utf8').includes('STOP_AT_TOTAL_LEVEL')) {
-    console.error(`rs-speedrun: ${RS_SDK} is missing the engine changes; apply them with: git -C ${RS_SDK} am ${path.join(import.meta.dir, 'patches/rs-sdk-engine.patch')}`);
+const engineEnvSource = fs.readFileSync(path.join(RS_SDK, 'server/engine/src/util/Environment.ts'), 'utf8');
+const missing = ['STOP_AT_TOTAL_LEVEL', 'BROWSER_VIEW_ONLY'].filter(name => !engineEnvSource.includes(name));
+if (missing.length > 0) {
+    console.error(`rs-speedrun: ${RS_SDK} is missing engine changes (${missing.join(', ')}); apply the commits it lacks from ${path.join(import.meta.dir, 'patches/rs-sdk-engine.patch')} with git -C ${RS_SDK} am`);
     process.exit(1);
 }
 

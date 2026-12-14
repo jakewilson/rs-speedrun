@@ -133,7 +133,7 @@ function buttons(r) {
     const b = (action, text, enabled, cls = '') => `<button class="btn small ${cls}" data-id="${r.id}" data-act="${action}" ${enabled && !busy ? '' : 'disabled'}>${text}</button>`;
     if (r.state === 'stopped' || r.state === 'error' || r.state === 'finished') return b('remove', 'Remove', true);
     const out = [];
-    out.push(r.mode === 'headless' ? b('browser', 'Watch', r.state === 'running') : b('headless', 'Headless', r.state === 'running'));
+    out.push(r.mode === 'headless' ? b('browser', 'Watch', r.state === 'running') : b('headless', r.viewOnlyBrowser ? 'Close' : 'Headless', r.viewOnlyBrowser || r.state === 'running'));
     out.push(r.state === 'paused' ? b('resume', 'Resume', true) : b('pause', 'Pause', r.state === 'running'));
     out.push(b('stop', 'Stop', r.state !== 'stopping', 'red'));
     return out.join('');
@@ -148,7 +148,7 @@ function render() {
     rows.innerHTML = runs.map(r => {
         const p = r.player;
         const end = r.stoppedAt ?? Date.now();
-        const client = r.switching ? 'switching…' : r.mode;
+        const client = r.switching ? 'switching…' : r.viewOnlyBrowser ? (r.mode === 'browser' ? 'headless + browser' : 'headless') : r.mode;
         const extra = r.error ? `<div class="note err">${esc(r.error)}</div>` : r.note ? `<div class="note">${esc(r.note)}</div>` : '';
         return `<tr data-id="${r.id}" class="${r.id === selected ? 'sel' : ''}">
             <td><div class="name">${esc(r.id)}</div><div class="sub">:${r.ports.web} · ${r.tickRate} ms</div></td>
@@ -158,7 +158,7 @@ function render() {
             <td class="num tick">${fmt(p?.playtimeTicks)}</td>
             <td class="num">${fmt(p?.totalLevel)}${r.last?.stopAtTotalLevel ? `<div class="sub">stop at ${fmt(r.last.stopAtTotalLevel)}</div>` : ''}</td>
             <td class="num">${r.ticksPerSec == null ? '–' : r.ticksPerSec.toFixed(1)}</td>
-            <td><div class="procs">${proc('engine', r.procs.engine)}${proc('gateway', r.procs.gateway)}${proc(r.mode === 'headless' ? 'client (lite)' : 'client (chrome)', r.procs.client)}${proc('script', r.procs.script)}</div></td>
+            <td><div class="procs">${proc('engine', r.procs.engine)}${proc('gateway', r.procs.gateway)}${proc(r.mode === 'headless' || r.viewOnlyBrowser ? 'client (lite)' : 'client (chrome)', r.procs.client)}${proc('viewer (chrome)', r.procs.viewer)}${proc('script', r.procs.script)}</div></td>
             <td class="sub">${r.startedAt ? dur(end - r.startedAt) : '–'}</td>
             <td><div class="acts">${buttons(r)}</div></td>
         </tr>`;

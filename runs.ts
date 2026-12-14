@@ -89,6 +89,10 @@ export interface Run {
     last?: EngineStatus;
     stopAtTotalLevel: string; // 'max', a number, or '0' for never
     finished?: Finished;
+    // The engine runs with BROWSER_VIEW_ONLY: the headless client always plays and the
+    // browser only watches, so switching never moves the session. Runs started before
+    // this (older engines) still switch by session takeover.
+    viewOnlyBrowser?: boolean;
 }
 
 // Live-only state, not persisted.
@@ -304,6 +308,7 @@ function liteLoggedIn(run: Run, since: number): boolean {
 export async function switchToBrowser(id: string) {
     const run = mustGet(id);
     const l = liveOf(id);
+    if (run.viewOnlyBrowser) return openViewer(run);
     if (run.state !== 'running') throw new Error(run.state === 'paused' ? 'resume the run first: logins (and so client switches) only complete while the world ticks' : `run is ${run.state}`);
     if (l.switching) throw new Error('already switching');
     if (run.mode === 'browser' && chromePids(id).length > 0) return run;
@@ -334,6 +339,7 @@ export async function switchToBrowser(id: string) {
 export async function switchToHeadless(id: string, reason?: string) {
     const run = mustGet(id);
     const l = liveOf(id);
+    if (run.viewOnlyBrowser) return closeViewer(run, reason);
     if (run.state !== 'running') throw new Error(run.state === 'paused' ? 'resume the run first: logins (and so client switches) only complete while the world ticks' : `run is ${run.state}`);
     if (l.switching) throw new Error('already switching');
     if (run.mode === 'headless' && alive(run.pids.lite)) return run;
@@ -352,6 +358,34 @@ export async function switchToHeadless(id: string, reason?: string) {
     } finally {
         l.switching = false;
     }
+}
+
+// View-only browsers (runs with viewOnlyBrowser). The headless client never stops,
+// so the script keeps its connection and no tick is lost. The engine attaches the
+// browser as a second, read-only client of the player and resends the scene to both.
+async function openViewer(run: Run) {
+    const l = liveOf(run.id);
+    // a viewer's login is handled in the tick loop, which doesn't run while paused
+    if (run.state !== 'running') throw new Error(run.state === 'paused' ? 'resume the run first: the browser logs in on the next tick' : `run is ${run.state}`);
+    if (run.mode === 'browser' && chromePids(run.id).length > 0) return run;
+    logLine(run.id, 'open browser viewer');
+    openChrome(run);
+    run.mode = 'browser';
+    run.note = undefined;
+    save(run);
+    await waitFor(() => chromePids(run.id).length > 0, 5000);
+    l.chromeAlive = chromePids(run.id).length > 0;
+    return run;
+}
+
+function closeViewer(run: Run, reason?: string) {
+    logLine(run.id, `close browser viewer${reason ? ` (${reason})` : ''}`);
+    closeChrome(run.id);
+    liveOf(run.id).chromeAlive = false;
+    run.mode = 'headless';
+    run.note = reason;
+    save(run);
+    return run;
 }
 
 // ---------------------------------------------------------------- lifecycle
@@ -397,7 +431,8 @@ export async function createRun(opts: CreateOptions): Promise<Run> {
         state: 'starting',
         pids: {},
         liteRestarts: 0,
-        stopAtTotalLevel: stopAt
+        stopAtTotalLevel: stopAt,
+        viewOnlyBrowser: true
     };
     runs.set(id, run);
     save(run);
@@ -446,7 +481,8 @@ async function boot(run: Run, engineEnv: Record<string, string>) {
         BUILD_SRC_DIR: CONTENT, // map files; without them the world has no NPCs or collision
         BUILD_LIVE_RELOAD: 'false',
         HISCORES_WEB_PORT: String(ports.web + 4),
-        STOP_AT_TOTAL_LEVEL: run.stopAtTotalLevel ?? 'max'
+        STOP_AT_TOTAL_LEVEL: run.stopAtTotalLevel ?? 'max',
+        ...(run.viewOnlyBrowser ? { BROWSER_VIEW_ONLY: 'true' } : {})
     }));
     save(run);
 
@@ -463,7 +499,14 @@ async function boot(run: Run, engineEnv: Record<string, string>) {
     if (!up) throw new Error('engine did not answer within 120s; see engine.log');
     run.startedAt = Date.now();
 
-    if (run.mode === 'headless') {
+    if (run.viewOnlyBrowser) {
+        // the headless client plays; a browser, if asked for, watches beside it
+        startLite(run);
+        if (run.mode === 'browser') {
+            await waitFor(() => liteLoggedIn(run, run.startedAt!), 60_000, 250);
+            openChrome(run);
+        }
+    } else if (run.mode === 'headless') {
         startLite(run);
     } else {
         openChrome(run);
@@ -602,7 +645,19 @@ async function watch(run: Run) {
         if (status.finished) applyFinished(run, status.finished);
     }
 
-    if (run.state === 'running' && !l.switching) {
+    if (run.viewOnlyBrowser && (run.state === 'running' || run.state === 'paused')) {
+        if (run.state === 'running' && !alive(run.pids.lite) && Date.now() - l.lastLiteStart > 5000) {
+            run.liteRestarts++;
+            run.note = `headless client exited; restarted (${run.liteRestarts})`;
+            logLine(run.id, run.note);
+            startLite(run);
+        }
+        if (run.mode === 'browser') {
+            const chromeUp = chromePids(run.id).length > 0;
+            if (!chromeUp && l.chromeAlive) closeViewer(run, 'browser window closed');
+            else if (chromeUp) l.chromeAlive = true;
+        }
+    } else if (run.state === 'running' && !l.switching) {
         if (run.mode === 'headless' && !alive(run.pids.lite) && Date.now() - l.lastLiteStart > 5000) {
             run.liteRestarts++;
             run.note = `headless client exited; restarted (${run.liteRestarts})`;
@@ -786,7 +841,8 @@ export function listRuns() {
                 procs: {
                     engine: { pid: run.pids.engine, alive: alive(run.pids.engine) },
                     gateway: { pid: run.pids.gateway, alive: alive(run.pids.gateway) },
-                    client: run.mode === 'headless' ? { pid: run.pids.lite, alive: alive(run.pids.lite) } : { pid: chromePids(run.id)[0], alive: chromePids(run.id).length > 0 },
+                    client: run.mode === 'headless' || run.viewOnlyBrowser ? { pid: run.pids.lite, alive: alive(run.pids.lite) } : { pid: chromePids(run.id)[0], alive: chromePids(run.id).length > 0 },
+                    viewer: run.viewOnlyBrowser && run.mode === 'browser' ? { pid: chromePids(run.id)[0], alive: chromePids(run.id).length > 0 } : null,
                     script: run.script ? { pid: run.pids.script, alive: alive(run.pids.script) } : null
                 }
             };
