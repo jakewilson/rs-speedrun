@@ -1,0 +1,273 @@
+From 4717f3f8186be91360f4814105f3d127a8bc444f Mon Sep 17 00:00:00 2001
+From: Jake Wilson <jake@jakewilson.org>
+Date: Mon, 14 Dec 2026 15:58:02 -0500
+Subject: [PATCH] Engine support for rs-speedrun: pause, run status, stop at
+ total level
+
+- World.paused: the cycle skips all game logic and keeps currentTick
+  still, sending one run-energy packet a second so clients don't time
+  out. rebootTimer clears it so a paused world can still shut down.
+- STOP_AT_TOTAL_LEVEL ('max' = 1881, or a number; unset = off): at the
+  end of every tick, a player at the target total writes finished.json
+  (tick, player ticks, total) and the server shuts down.
+- Management port: GET /run/status, POST /run/pause, POST /run/resume.
+- The /gateway proxy honours AGENT_PORT instead of always using 7780.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ server/engine/src/engine/World.ts             | 78 ++++++++++++++++++-
+ server/engine/src/engine/entity/PlayerStat.ts | 13 ++++
+ server/engine/src/util/Environment.ts         |  3 +
+ server/engine/src/web/index.ts                | 41 ++++++++++
+ server/engine/src/web/websocket.ts            |  2 +-
+ 5 files changed, 135 insertions(+), 2 deletions(-)
+
+diff --git a/server/engine/src/engine/World.ts b/server/engine/src/engine/World.ts
+index f2c8d1e..a41d657 100644
+--- a/server/engine/src/engine/World.ts
++++ b/server/engine/src/engine/World.ts
+@@ -51,7 +51,7 @@ import Obj from '#/engine/entity/Obj.js';
+ import Player from '#/engine/entity/Player.js';
+ import { PlayerLoading } from '#/engine/entity/PlayerLoading.js';
+ import { PlayerQueueType } from '#/engine/entity/PlayerQueueRequest.js';
+-import { PlayerStat, PlayerStatEnabled, PlayerStatNameMap } from '#/engine/entity/PlayerStat.js';
++import { MAX_TOTAL_LEVEL, PlayerStat, PlayerStatEnabled, PlayerStatNameMap, totalLevel } from '#/engine/entity/PlayerStat.js';
+ import { PlayerTelemetryEvent } from '#/engine/entity/tracking/PlayerTelemetry.js';
+ import { SessionLog } from '#/engine/entity/tracking/SessionLog.js';
+ import { WealthTransactionEvent, WealthEvent } from '#/engine/entity/tracking/WealthEvent.js';
+@@ -71,6 +71,7 @@ import MessagePrivate from '#/network/game/server/model/MessagePrivate.js';
+ import UpdateFriendList from '#/network/game/server/model/UpdateFriendList.js';
+ import UpdateIgnoreList from '#/network/game/server/model/UpdateIgnoreList.js';
+ import UpdateRebootTimer from '#/network/game/server/model/UpdateRebootTimer.js';
++import UpdateRunEnergy from '#/network/game/server/model/UpdateRunEnergy.js';
+ import ClientSocket from '#/server/ClientSocket.js';
+ import { FriendsServerOpcodes } from '#/server/friend/FriendServer.js';
+ import { FriendThreadMessage } from '#/server/friend/FriendThread.js';
+@@ -190,6 +191,16 @@ class World {
+     currentTick: number = 0; // the current tick of the game world.
+     nextTick: number = 0; // the next time the game world should tick.
+     shutdownTick: number = -1;
++    // rs-speedrun: while paused the cycle runs no game logic and currentTick
++    // stays put. Clients still get a keepalive packet once a second, because the
++    // browser client drops the connection after 15s of silence and the lite
++    // client after about 60s.
++    paused: boolean = false;
++    private lastPauseKeepalive: number = 0;
++    // rs-speedrun: total level that ends the run (0 = never), and the result once reached
++    readonly stopAtTotalLevel: number =
++        Environment.STOP_AT_TOTAL_LEVEL.toLowerCase() === 'max' ? MAX_TOTAL_LEVEL : Math.max(0, parseInt(Environment.STOP_AT_TOTAL_LEVEL || '0', 10) || 0);
++    finished: { username: string; tick: number; playtimeTicks: number; totalLevel: number; at: number } | null = null;
+     pmCount: number = 1; // can't be 0 as clients will ignore the pm, their array is filled with 0 as default
+ 
+     vars: Int32Array = new Int32Array(); // var shared
+@@ -382,6 +393,11 @@ class World {
+     // ----
+ 
+     cycle(): void {
++        if (this.paused) {
++            this.pausedCycle();
++            return;
++        }
++
+         try {
+             const start: number = Date.now();
+             // rs-sdk: cap catch-up at 2 ticks of backlog. Sustained overload (many bots)
+@@ -585,6 +601,8 @@ class World {
+                 );
+             }
+ 
++            this.checkStopAtTotalLevel();
++
+             this.currentTick++;
+             this.nextTick += this.tickRate;
+ 
+@@ -618,6 +636,62 @@ class World {
+         }
+     }
+ 
++    // rs-speedrun: end the run on the tick a player reaches the target total.
++    // The result goes to finished.json (in the working directory) before shutdown
++    // starts, because logging out takes a few more ticks.
++    private checkStopAtTotalLevel(): void {
++        if (this.stopAtTotalLevel <= 0 || this.finished) {
++            return;
++        }
++
++        for (const player of this.playerLoop.all()) {
++            const total: number = totalLevel(player.baseLevels);
++            if (total < this.stopAtTotalLevel) {
++                continue;
++            }
++
++            this.finished = { username: player.username, tick: this.currentTick, playtimeTicks: player.playtime, totalLevel: total, at: Date.now() };
++            try {
++                fs.writeFileSync('finished.json', JSON.stringify(this.finished, null, 2));
++            } catch (err) {
++                console.error(err);
++            }
++            printInfo(`${player.username} reached total level ${total} at tick ${this.currentTick} (${player.playtime} player ticks); shutting down`);
++            this.rebootTimer(0);
++            return;
++        }
++    }
++
++    // rs-speedrun: a tick that does nothing but keep clients connected.
++    // Client input stays queued on the socket and is processed after resume.
++    private pausedCycle(): void {
++        const now: number = Date.now();
++        if (now - this.lastPauseKeepalive >= 1000) {
++            this.lastPauseKeepalive = now;
++            WSClientSocket.beginBatch();
++            try {
++                for (const player of this.playerLoop.all()) {
++                    if (!isClientConnected(player)) {
++                        continue;
++                    }
++                    try {
++                        // run energy is idempotent: resending the current value changes nothing
++                        player.write(new UpdateRunEnergy(player.runenergy));
++                        player.encodeOut();
++                    } catch (err) {
++                        console.error(err);
++                    }
++                }
++            } finally {
++                WSClientSocket.endBatch();
++            }
++        }
++
++        // resume at normal pace instead of replaying the paused time as catch-up ticks
++        this.nextTick = now + this.tickRate;
++        setTimeout(this.cycle.bind(this), this.tickRate);
++    }
++
+     // - world queue
+     // - npc hunt
+     private processWorld(): void {
+@@ -2202,6 +2276,8 @@ class World {
+     }
+ 
+     rebootTimer(duration: number): void {
++        // the shutdown countdown is measured in ticks, so a paused world would never reach it
++        this.paused = false;
+         this.shutdownTick = this.currentTick + duration;
+ 
+         for (const player of this.playerLoop.all()) {
+diff --git a/server/engine/src/engine/entity/PlayerStat.ts b/server/engine/src/engine/entity/PlayerStat.ts
+index 3bc645f..c410872 100644
+--- a/server/engine/src/engine/entity/PlayerStat.ts
++++ b/server/engine/src/engine/entity/PlayerStat.ts
+@@ -52,4 +52,17 @@ export const PlayerStatNameMap: Map<number, string> = new Map(
+ 
+ export const PlayerStatEnabled = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, false, false, true];
+ 
++// 99 in every enabled stat (19 stats: 1881)
++export const MAX_TOTAL_LEVEL = PlayerStatEnabled.filter(Boolean).length * 99;
++
++export function totalLevel(baseLevels: ArrayLike<number>): number {
++    let total = 0;
++    for (let stat = 0; stat < baseLevels.length; stat++) {
++        if (PlayerStatEnabled[stat]) {
++            total += baseLevels[stat];
++        }
++    }
++    return total;
++}
++
+ export const PlayerStatFree = [true, true, true, true, true, true, true, true, true, false, true, true, true, true, true, false, false, false, false, false, true];
+diff --git a/server/engine/src/util/Environment.ts b/server/engine/src/util/Environment.ts
+index e0964ca..19e3cc6 100644
+--- a/server/engine/src/util/Environment.ts
++++ b/server/engine/src/util/Environment.ts
+@@ -60,6 +60,9 @@ export default {
+     WORLD_FEED_MAX_CLIENTS: tryParseInt(process.env.WORLD_FEED_MAX_CLIENTS, 128),
+     // Clients must send activity (the viewer sends a ping every 30s) to keep their slot.
+     WORLD_FEED_IDLE_TIMEOUT_MS: tryParseInt(process.env.WORLD_FEED_IDLE_TIMEOUT_MS, 120_000),
++    // rs-speedrun: shut the server down at the end of the tick a player reaches this
++    // total level. 'max' means 99 in every stat; unset or 0 turns the check off.
++    STOP_AT_TOTAL_LEVEL: process.env.STOP_AT_TOTAL_LEVEL ?? '',
+     HISCORES_HIDDEN_NAMES: (process.env.HISCORES_HIDDEN_NAMES || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean),
+     BANNED_USERNAME_WORDS: (process.env.BANNED_USERNAME_WORDS || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean)
+ };
+diff --git a/server/engine/src/web/index.ts b/server/engine/src/web/index.ts
+index be465bf..bd5a4d2 100644
+--- a/server/engine/src/web/index.ts
++++ b/server/engine/src/web/index.ts
+@@ -2,6 +2,8 @@ import { handleMarket } from './pages/market.js';
+ import { register } from 'prom-client';
+ import Environment from '#/util/Environment.js';
+ import World from '#/engine/World.js';
++import { isClientConnected } from '#/engine/entity/NetworkPlayer.js';
++import { MAX_TOTAL_LEVEL, totalLevel } from '#/engine/entity/PlayerStat.js';
+ import { toSafeName } from '#/util/JString.js';
+ import { handleClientPage, handleCacheEndpoints } from './pages/client.js';
+ import { handleHiscoresPage, handleHiscoresPlayerPage, handleHiscoresOutfitPage, handleHiscoresBankPage, handleHiscoresRunitePage } from './pages/hiscores.js';
+@@ -356,6 +358,31 @@ async function handleRequest(req: Request, server: Bun.Server, url: URL): Promis
+ // `fly proxy 8898:8898` or `fly ssh console -C "bun -e 'fetch(\"http://localhost:8898/tickstats\").then(r=>r.text()).then(console.log)'"`.
+ let profileRunning = false;
+ 
++function getRunStatus() {
++    const players = [];
++    for (const player of World.playerLoop.all()) {
++        players.push({
++            username: player.username,
++            playtimeTicks: player.playtime,
++            totalLevel: totalLevel(player.baseLevels),
++            combatLevel: player.combatLevel,
++            x: player.x,
++            z: player.z,
++            level: player.level,
++            connected: isClientConnected(player)
++        });
++    }
++    return {
++        tick: World.currentTick,
++        paused: World.paused,
++        tickRate: World.tickRate,
++        maxTotalLevel: MAX_TOTAL_LEVEL,
++        stopAtTotalLevel: World.stopAtTotalLevel,
++        finished: World.finished,
++        players
++    };
++}
++
+ export async function startManagementWeb() {
+     Bun.serve({
+         port: Environment.WEB_MANAGEMENT_PORT,
+@@ -368,6 +395,20 @@ export async function startManagementWeb() {
+             }),
+             // rolling per-phase cycle timings over the last ~300 ticks
+             '/tickstats': () => Response.json({ ...World.getTickStats(), web: getWebStats() }),
++            // rs-speedrun (separate repo, ~/business/rs-speedrun): cheap per-second status poll and pause control
++            '/run/status': () => Response.json(getRunStatus()),
++            '/run/pause': {
++                POST: () => {
++                    World.paused = true;
++                    return Response.json(getRunStatus());
++                }
++            },
++            '/run/resume': {
++                POST: () => {
++                    World.paused = false;
++                    return Response.json(getRunStatus());
++                }
++            },
+             '/memory': (req: Request) => Response.json(getMemoryDiagnostics(new URL(req.url).searchParams.has('history'))),
+             '/memory/heap': async () => {
+                 const { heapStats } = await import('bun:jsc');
+diff --git a/server/engine/src/web/websocket.ts b/server/engine/src/web/websocket.ts
+index 14eaa00..cfd583d 100644
+--- a/server/engine/src/web/websocket.ts
++++ b/server/engine/src/web/websocket.ts
+@@ -110,7 +110,7 @@ export const websocketHandlers = {
+         if (ws.data.isAgentProxy) {
+             // Always compress negotiated relay sockets, including during busy ticks.
+             // Bun preserves uncompressed delivery for clients without the extension.
+-            ws.data.agentRelay = new AgentRelay(ws, new WebSocket(`ws://localhost:7780/${ws.data.agentLabel ?? ''}`), () => true);
++            ws.data.agentRelay = new AgentRelay(ws, new WebSocket(`ws://localhost:${process.env.AGENT_PORT || '7780'}/${ws.data.agentLabel ?? ''}`), () => true);
+             return;
+         }
+ 
+-- 
+2.50.1 (Apple Git-155)
+

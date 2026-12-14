@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RS speedrun</title>
+<style>
+:root {
+    --bg: #f6f5f2; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6a66; --line: #e2e0da;
+    --accent: #2f6f4f; --warn: #a8641a; --bad: #b3362d; --idle: #8a8984; --sel: #eef4ef;
+    --mono: ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+    :root {
+        --bg: #161615; --panel: #1f1f1d; --ink: #ecebe6; --muted: #9a9993; --line: #33322f;
+        --accent: #6dbb8f; --warn: #e0a256; --bad: #ec7a70; --idle: #77766f; --sel: #24302a;
+    }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+main { max-width: 1280px; margin: 0 auto; padding: 20px 16px 40px; }
+h1 { font-size: 18px; margin: 0 0 16px; font-weight: 600; }
+h1 { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; }
+h1 span { color: var(--muted); font-weight: 400; font-size: 13px; }
+.toplink { margin-left: auto; font-size: 13px; font-weight: 500; color: var(--accent); }
+form { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; margin-bottom: 16px; }
+label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); }
+input, select { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 6px 8px; }
+input[name=name] { width: 130px; } input[name=tickRate] { width: 95px; } input[name=stopAtTotalLevel] { width: 100px; } input[name=script] { width: 320px; font-family: var(--mono); font-size: 12px; }
+button { font: inherit; font-size: 13px; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 5px 10px; cursor: pointer; }
+button:hover:not(:disabled) { border-color: var(--muted); }
+button:disabled { opacity: .45; cursor: default; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+#formError { color: var(--bad); font-size: 13px; flex-basis: 100%; }
+#formError:empty { display: none; }
+.tablewrap { overflow-x: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); padding: 8px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+td { padding: 9px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; vertical-align: middle; }
+tr:last-child td { border-bottom: none; }
+tbody tr { cursor: pointer; }
+tbody tr:hover { background: color-mix(in srgb, var(--sel) 60%, transparent); }
+tbody tr.sel { background: var(--sel); }
+.num { font-family: var(--mono); font-variant-numeric: tabular-nums; text-align: right; }
+.tick { font-size: 16px; font-weight: 600; }
+.name { font-weight: 600; }
+.sub { color: var(--muted); font-size: 12px; }
+.state { display: inline-block; font-size: 12px; padding: 1px 7px; border-radius: 10px; border: 1px solid currentColor; }
+.state.running { color: var(--accent); } .state.paused { color: var(--warn); } .state.starting, .state.stopping { color: var(--muted); }
+.state.stopped { color: var(--idle); } .state.error { color: var(--bad); }
+.state.finished { color: #fff; background: var(--accent); border-color: var(--accent); }
+.procs { display: flex; gap: 8px; font-family: var(--mono); font-size: 12px; }
+.proc::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 3px; background: var(--idle); vertical-align: 1px; }
+.proc.up::before { background: var(--accent); }
+.proc.down::before { background: var(--bad); }
+.acts { display: flex; gap: 6px; }
+.note { color: var(--warn); font-size: 12px; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+.err { color: var(--bad); }
+.empty { padding: 28px; text-align: center; color: var(--muted); }
+#detail { margin-top: 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+#detail[hidden] { display: none; }
+#detail .head { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; margin-bottom: 10px; font-size: 13px; }
+#detail .tabs { display: flex; gap: 4px; margin-left: auto; }
+#detail .tabs button.on { border-color: var(--ink); }
+pre { margin: 0; max-height: 420px; overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 10px; font: 12px/1.45 var(--mono); white-space: pre-wrap; word-break: break-all; }
+</style>
+</head>
+<body>
+<main>
+<h1>RS speedrun <span>one fresh server per run; click a headless run to watch it in Chrome</span><a class="toplink" href="/hiscores">Hiscores</a></h1>
+
+<form id="newRun">
+    <label>Account name<input name="name" required maxlength="12" pattern="[a-z0-9_]{1,12}" placeholder="maxrun7" autocomplete="off"></label>
+    <label>Client<select name="mode"><option value="headless">Headless</option><option value="browser">Browser</option></select></label>
+    <label>Tick ms<input name="tickRate" type="number" min="20" step="10" placeholder="from .env"></label>
+    <label>Stop at total<input name="stopAtTotalLevel" placeholder="1881 (max)" autocomplete="off"></label>
+    <label>Script (optional, runs in the rs-sdk folder once in game)<input name="script" placeholder="bun bots/maxkit/supervisor.ts" autocomplete="off"></label>
+    <button class="primary" type="submit">Start run</button>
+    <div id="formError"></div>
+</form>
+
+<div class="tablewrap">
+<table>
+    <thead><tr>
+        <th>Run</th><th>State</th><th>Client</th><th class="num">World tick</th><th class="num">Player ticks</th>
+        <th class="num">Total lvl</th><th class="num">Ticks/s</th><th>Processes</th><th>Running for</th><th></th>
+    </tr></thead>
+    <tbody id="rows"></tbody>
+</table>
+</div>
+
+<section id="detail" hidden>
+    <div class="head">
+        <span class="name" id="dName"></span>
+        <span class="sub" id="dInfo"></span>
+        <div class="tabs" id="dTabs"></div>
+    </div>
+    <pre id="dLog"></pre>
+</section>
+</main>
+
+<script>
+const $ = s => document.querySelector(s);
+const fmt = n => n == null ? '–' : Number(n).toLocaleString();
+let runs = [];
+let selected = null;
+let logName = 'manager';
+const pending = new Set();
+
+function dur(ms) {
+    if (ms == null || ms < 0) return '–';
+    const s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60);
+    return h ? `${h}h ${String(m).padStart(2, '0')}m` : m ? `${m}m ${String(s % 60).padStart(2, '0')}s` : `${s}s`;
+}
+
+function esc(s) { return String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]); }
+
+async function act(id, action) {
+    if (action === 'stop' && !confirm(`Stop ${id}? The engine saves and shuts down.`)) return;
+    if (action === 'remove' && !confirm(`Delete ${id}'s run folder, logs and bot.env?`)) return;
+    pending.add(id + action);
+    render();
+    try {
+        const res = await fetch(`/api/runs/${id}/${action}`, { method: 'POST' });
+        const body = await res.json();
+        if (!res.ok) alert(`${id}: ${body.error}`);
+        if (action === 'remove' && selected === id) selected = null;
+    } finally {
+        pending.delete(id + action);
+        refresh();
+    }
+}
+
+function proc(label, p) {
+    if (!p) return '';
+    const cls = p.alive ? 'up' : p.pid ? 'down' : '';
+    return `<span class="proc ${cls}" title="${label}${p.pid ? ' pid ' + p.pid : ''}">${label[0].toUpperCase()}</span>`;
+}
+
+function stateLabel(r) {
+    if (r.state !== 'finished') return r.state;
+    return (r.player?.totalLevel ?? 0) >= (r.last?.maxTotalLevel ?? 1881) ? 'maxed' : 'hit target';
+}
+
+function buttons(r) {
+    const busy = r.switching || [...pending].some(k => k.startsWith(r.id));
+    const b = (action, text, enabled, cls = '') => `<button class="${cls}" data-id="${r.id}" data-act="${action}" ${enabled && !busy ? '' : 'disabled'}>${text}</button>`;
+    if (r.state === 'stopped' || r.state === 'error' || r.state === 'finished') return b('remove', 'Remove', true);
+    const out = [];
+    out.push(r.mode === 'headless' ? b('browser', 'Watch', r.state === 'running') : b('headless', 'Headless', r.state === 'running'));
+    out.push(r.state === 'paused' ? b('resume', 'Resume', true) : b('pause', 'Pause', r.state === 'running'));
+    out.push(b('stop', 'Stop', r.state !== 'stopping'));
+    return out.join('');
+}
+
+function render() {
+    const rows = $('#rows');
+    if (runs.length === 0) {
+        rows.innerHTML = `<tr><td colspan="10" class="empty">No runs yet. Start one above.</td></tr>`;
+        return;
+    }
+    rows.innerHTML = runs.map(r => {
+        const p = r.player;
+        const end = r.stoppedAt ?? Date.now();
+        const client = r.switching ? 'switching…' : r.mode;
+        const extra = r.error ? `<div class="note err">${esc(r.error)}</div>` : r.note ? `<div class="note">${esc(r.note)}</div>` : '';
+        return `<tr data-id="${r.id}" class="${r.id === selected ? 'sel' : ''}">
+            <td><div class="name">${esc(r.id)}</div><div class="sub">:${r.ports.web} · ${r.tickRate} ms</div></td>
+            <td><span class="state ${r.state}">${stateLabel(r)}</span>${extra}</td>
+            <td>${client}</td>
+            <td class="num tick">${fmt(r.last?.tick)}</td>
+            <td class="num">${fmt(p?.playtimeTicks)}</td>
+            <td class="num">${fmt(p?.totalLevel)}${r.last?.stopAtTotalLevel ? `<div class="sub">stop at ${fmt(r.last.stopAtTotalLevel)}</div>` : ''}</td>
+            <td class="num">${r.ticksPerSec == null ? '–' : r.ticksPerSec.toFixed(1)}</td>
+            <td><div class="procs">${proc('engine', r.procs.engine)}${proc('gateway', r.procs.gateway)}${proc(r.mode === 'headless' ? 'client (lite)' : 'client (chrome)', r.procs.client)}${proc('script', r.procs.script)}</div></td>
+            <td class="sub">${r.startedAt ? dur(end - r.startedAt) : '–'}</td>
+            <td><div class="acts">${buttons(r)}</div></td>
+        </tr>`;
+    }).join('');
+    renderDetail();
+}
+
+function renderDetail() {
+    const r = runs.find(x => x.id === selected);
+    $('#detail').hidden = !r;
+    if (!r) return;
+    $('#dName').textContent = r.id;
+    const ports = `web ${r.ports.web} · management ${r.ports.management} · game ${r.ports.game} · gateway ${r.ports.gateway}`;
+    $('#dInfo').textContent = `${ports}${r.script ? ' · script: ' + r.script : ''}`;
+    const names = ['manager', 'engine', 'gateway', 'lite', ...(r.script ? ['script'] : [])];
+    $('#dTabs').innerHTML = names.map(n => `<button class="${n === logName ? 'on' : ''}" data-log="${n}">${n}</button>`).join('');
+}
+
+async function refreshLog() {
+    if (!selected) return;
+    const res = await fetch(`/api/runs/${selected}/log/${logName}`);
+    const text = res.ok ? await res.text() : '';
+    const pre = $('#dLog');
+    const atBottom = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 20;
+    pre.textContent = text || '(empty)';
+    if (atBottom) pre.scrollTop = pre.scrollHeight;
+}
+
+async function refresh() {
+    try {
+        runs = await (await fetch('/api/runs')).json();
+        render();
+    } catch { /* manager restarting */ }
+}
+
+$('#rows').addEventListener('click', e => {
+    const btn = e.target.closest('button[data-act]');
+    if (btn) { act(btn.dataset.id, btn.dataset.act); return; }
+    const tr = e.target.closest('tr[data-id]');
+    if (!tr) return;
+    selected = tr.dataset.id;
+    render();
+    refreshLog();
+    const r = runs.find(x => x.id === selected);
+    // selecting a headless run opens it in the browser (session takeover, no logout)
+    if (r && r.state === 'running' && r.mode === 'headless' && !r.switching) act(r.id, 'browser');
+});
+
+$('#dTabs').addEventListener('click', e => {
+    const b = e.target.closest('button[data-log]');
+    if (!b) return;
+    logName = b.dataset.log;
+    renderDetail();
+    refreshLog();
+});
+
+$('#newRun').addEventListener('submit', async e => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const body = { name: f.get('name'), mode: f.get('mode'), script: f.get('script'), stopAtTotalLevel: f.get('stopAtTotalLevel') };
+    if (f.get('tickRate')) body.tickRate = Number(f.get('tickRate'));
+    $('#formError').textContent = '';
+    const res = await fetch('/api/runs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const out = await res.json();
+    if (!res.ok) { $('#formError').textContent = out.error; return; }
+    e.target.name.value = '';
+    selected = out.id;
+    refresh();
+});
+
+refresh();
+setInterval(refresh, 1000);
+setInterval(refreshLog, 2000);
+</script>
+</body>
+</html>
