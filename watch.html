@@ -10,12 +10,12 @@ html, body { height: 100%; }
 body { display: flex; }
 #stage { flex: 1; min-width: 0; height: 100%; position: relative; }
 #game { display: block; width: 100%; border: 0; height: 100%; background: #000; }
-/* view-only runs: covers the client so clicks and keys never reach it, and shows
-   only while the mouse is over the game. The label sits at the top because the
-   game keeps the player in the middle. */
-#viewonly { position: absolute; inset: 0; display: flex; align-items: flex-start; justify-content: center; padding-top: 24px; background: rgba(48, 48, 48, 0.45); opacity: 0; transition: opacity 0.15s; cursor: default; }
+/* view-only runs: covers the client so clicks and keys never reach it. It shows
+   for a few seconds after a click or keypress, then fades. The label sits at the
+   top because the game keeps the player in the middle. */
+#viewonly { position: absolute; inset: 0; display: flex; align-items: flex-start; justify-content: center; padding-top: 24px; background: rgba(48, 48, 48, 0.45); opacity: 0; transition: opacity 0.6s; cursor: default; }
 #viewonly[hidden] { display: none; }
-#stage:hover #viewonly { opacity: 1; }
+#viewonly.show { opacity: 1; transition: opacity 0.15s; }
 #viewonly .box { text-align: center; max-width: 340px; background: rgba(0, 0, 0, 0.8); }
 #viewonly .title { font-size: 15px; font-weight: bold; color: var(--yellow); margin-bottom: 4px; }
 #hud { width: 330px; flex: none; height: 100%; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 10px; border-left: 3pt outset var(--stone); }
@@ -49,7 +49,7 @@ tr.done .hpbar i { background: var(--yellow); }
 </head>
 <body>
 <div id="stage">
-    <iframe id="game" title="Game client" allow="autoplay"></iframe>
+    <iframe id="game" title="Game client" allow="autoplay" tabindex="-1"></iframe>
     <div id="viewonly" hidden>
         <div class="box"><div class="title">View only</div>The bot is playing. Clicks and keys in this window do nothing.</div>
     </div>
@@ -74,6 +74,24 @@ const $ = s => document.getElementById(s);
 const fmt = n => n == null ? '–' : Number(n).toLocaleString();
 const short = n => n >= 1e6 ? (n / 1e6).toFixed(n >= 1e7 ? 1 : 2) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(n >= 1e4 ? 0 : 1) + 'k' : String(n);
 const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+
+// view-only runs: a click on the game or any keypress shows the note, which fades
+// 2.5s after the last one
+const VIEW_ONLY_MS = 2500;
+let viewOnlyTimer;
+function flashViewOnly() {
+    const el = $('viewonly');
+    if (el.hidden) return;
+    el.classList.add('show');
+    clearTimeout(viewOnlyTimer);
+    viewOnlyTimer = setTimeout(() => el.classList.remove('show'), VIEW_ONLY_MS);
+}
+$('viewonly').addEventListener('mousedown', flashViewOnly);
+document.addEventListener('keydown', flashViewOnly);
+// keys only reach this page while it has focus, so don't let the game frame take it
+window.addEventListener('blur', () => setTimeout(() => {
+    if (document.activeElement === $('game') && !$('viewonly').hidden) window.focus();
+}));
 
 async function start() {
     const res = await fetch(`/api/runs/${encodeURIComponent(id)}/watch`);
