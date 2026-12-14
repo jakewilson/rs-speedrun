@@ -47,6 +47,7 @@ export interface PlayerStatus {
     z: number;
     level: number;
     connected: boolean;
+    viewers?: number; // view-only browsers watching (BROWSER_VIEW_ONLY engines)
 }
 
 export interface EngineStatus {
@@ -101,6 +102,11 @@ interface Live {
     lastLiteStart: number;
     samples: { at: number; tick: number }[];
     chromeAlive: boolean;
+    // view-only runs: the viewer is a tab in the default browser, which the app can't
+    // see or close, so it goes by the engine's count of attached viewers instead
+    viewerSeen: boolean;
+    viewerOpenedAt: number;
+    viewerClosedAt: number;
 }
 
 const runs = new Map<string, Run>();
@@ -109,7 +115,7 @@ const live = new Map<string, Live>();
 function liveOf(id: string): Live {
     let l = live.get(id);
     if (!l) {
-        l = { switching: false, lastLiteStart: 0, samples: [], chromeAlive: false };
+        l = { switching: false, lastLiteStart: 0, samples: [], chromeAlive: false, viewerSeen: false, viewerOpenedAt: 0, viewerClosedAt: 0 };
         live.set(id, l);
     }
     return l;
@@ -267,9 +273,22 @@ function botUrl(run: Run) {
     return `http://localhost:${run.ports.web}/bot?bot=${encodeURIComponent(run.id)}&password=${encodeURIComponent(run.password)}`;
 }
 
+// the watch page frames the game client and shows the stats panel beside it
+const watchUrl = (run: Run) => `http://localhost:${APP_PORT}/watch/${encodeURIComponent(run.id)}`;
+
+// View-only runs open the watch page in the default browser. Throttling there only
+// makes the view lag; the headless client plays at full speed either way.
+function openDefaultBrowser(run: Run) {
+    spawnSync(process.platform === 'darwin' ? 'open' : 'xdg-open', [watchUrl(run)]);
+    const l = liveOf(run.id);
+    l.viewerSeen = false;
+    l.viewerOpenedAt = Date.now();
+}
+
+// Takeover runs (no viewOnlyBrowser) play in the browser, so they get a Chrome window
+// of their own: unthrottled, and its processes tell the app when it closes.
 function openChrome(run: Run) {
-    // the watch page frames the game client and shows the stats panel beside it
-    const url = `http://localhost:${APP_PORT}/watch/${encodeURIComponent(run.id)}`;
+    const url = watchUrl(run);
     // Background throttling off: the browser client only runs at full speed (and only
     // finishes forced moves) while it renders. Keep the window visible.
     spawnSync('open', [
@@ -367,21 +386,26 @@ async function openViewer(run: Run) {
     const l = liveOf(run.id);
     // a viewer's login is handled in the tick loop, which doesn't run while paused
     if (run.state !== 'running') throw new Error(run.state === 'paused' ? 'resume the run first: the browser logs in on the next tick' : `run is ${run.state}`);
-    if (run.mode === 'browser' && chromePids(run.id).length > 0) return run;
+    if (run.mode === 'browser' && l.viewerSeen) return run;
     logLine(run.id, 'open browser viewer');
-    openChrome(run);
+    openDefaultBrowser(run);
     run.mode = 'browser';
     run.note = undefined;
     save(run);
-    await waitFor(() => chromePids(run.id).length > 0, 5000);
-    l.chromeAlive = chromePids(run.id).length > 0;
     return run;
 }
 
+const viewerCount = (run: Run) => run.last?.players.find(p => p.username === run.id)?.viewers ?? 0;
+
 function closeViewer(run: Run, reason?: string) {
     logLine(run.id, `close browser viewer${reason ? ` (${reason})` : ''}`);
+    // a tab can't be closed from here: the watch page sees the run go headless and
+    // disconnects its game client (Chrome windows from before this change still close)
     closeChrome(run.id);
-    liveOf(run.id).chromeAlive = false;
+    const l = liveOf(run.id);
+    l.chromeAlive = false;
+    l.viewerSeen = false;
+    l.viewerClosedAt = Date.now();
     run.mode = 'headless';
     run.note = reason;
     save(run);
@@ -504,7 +528,7 @@ async function boot(run: Run, engineEnv: Record<string, string>) {
         startLite(run);
         if (run.mode === 'browser') {
             await waitFor(() => liteLoggedIn(run, run.startedAt!), 60_000, 250);
-            openChrome(run);
+            openDefaultBrowser(run);
         }
     } else if (run.mode === 'headless') {
         startLite(run);
@@ -652,10 +676,17 @@ async function watch(run: Run) {
             logLine(run.id, run.note);
             startLite(run);
         }
+        const viewers = status ? viewerCount(run) : 0;
         if (run.mode === 'browser') {
-            const chromeUp = chromePids(run.id).length > 0;
-            if (!chromeUp && l.chromeAlive) closeViewer(run, 'browser window closed');
-            else if (chromeUp) l.chromeAlive = true;
+            if (viewers > 0) l.viewerSeen = true;
+            else if (l.viewerSeen) closeViewer(run, 'browser tab closed');
+            else if (Date.now() - l.viewerOpenedAt > 60_000) closeViewer(run, 'no browser attached within 60s');
+        } else if (viewers > 0 && Date.now() - l.viewerClosedAt > 5000) {
+            // a watch page opened by hand, or reloaded after Close
+            logLine(run.id, 'browser viewer attached');
+            run.mode = 'browser';
+            run.note = undefined;
+            l.viewerSeen = true;
         }
     } else if (run.state === 'running' && !l.switching) {
         if (run.mode === 'headless' && !alive(run.pids.lite) && Date.now() - l.lastLiteStart > 5000) {
@@ -718,6 +749,8 @@ export function loadRuns() {
             recordHiscore(run);
         } else if (run.mode === 'browser') {
             liveOf(id).chromeAlive = chromePids(id).length > 0;
+            // give an open tab a poll or two to show up in the engine's viewer count
+            liveOf(id).viewerOpenedAt = Date.now();
         }
         runs.set(id, run);
     }
@@ -842,7 +875,7 @@ export function listRuns() {
                     engine: { pid: run.pids.engine, alive: alive(run.pids.engine) },
                     gateway: { pid: run.pids.gateway, alive: alive(run.pids.gateway) },
                     client: run.mode === 'headless' || run.viewOnlyBrowser ? { pid: run.pids.lite, alive: alive(run.pids.lite) } : { pid: chromePids(run.id)[0], alive: chromePids(run.id).length > 0 },
-                    viewer: run.viewOnlyBrowser && run.mode === 'browser' ? { pid: chromePids(run.id)[0], alive: chromePids(run.id).length > 0 } : null,
+                    viewer: run.viewOnlyBrowser && run.mode === 'browser' ? { pid: undefined, alive: viewerCount(run) > 0 } : null,
                     script: run.script ? { pid: run.pids.script, alive: alive(run.pids.script) } : null
                 }
             };

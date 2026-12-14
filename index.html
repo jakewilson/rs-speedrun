@@ -158,7 +158,7 @@ function render() {
             <td class="num tick">${fmt(p?.playtimeTicks)}</td>
             <td class="num">${fmt(p?.totalLevel)}${r.last?.stopAtTotalLevel ? `<div class="sub">stop at ${fmt(r.last.stopAtTotalLevel)}</div>` : ''}</td>
             <td class="num">${r.ticksPerSec == null ? '–' : r.ticksPerSec.toFixed(1)}</td>
-            <td><div class="procs">${proc('engine', r.procs.engine)}${proc('gateway', r.procs.gateway)}${proc(r.mode === 'headless' || r.viewOnlyBrowser ? 'client (lite)' : 'client (chrome)', r.procs.client)}${proc('viewer (chrome)', r.procs.viewer)}${proc('script', r.procs.script)}</div></td>
+            <td><div class="procs">${proc('engine', r.procs.engine)}${proc('gateway', r.procs.gateway)}${proc(r.mode === 'headless' || r.viewOnlyBrowser ? 'client (lite)' : 'client (chrome)', r.procs.client)}${proc('viewer (browser tab)', r.procs.viewer)}${proc('script', r.procs.script)}</div></td>
             <td class="sub">${r.startedAt ? dur(end - r.startedAt) : '–'}</td>
             <td><div class="acts">${buttons(r)}</div></td>
         </tr>`;
