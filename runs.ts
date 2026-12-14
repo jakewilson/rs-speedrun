@@ -854,7 +854,8 @@ export function listRuns() {
 // is gone, so a finished run still shows its final stats.
 export function watchInfo(id: string) {
     const run = mustGet(id);
-    return { id: run.id, botUrl: botUrl(run) };
+    // viewOnly: the browser only watches (older takeover runs play in it)
+    return { id: run.id, botUrl: botUrl(run), viewOnly: !!run.viewOnlyBrowser };
 }
 
 export async function liveStatus(id: string) {
