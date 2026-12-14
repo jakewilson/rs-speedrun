@@ -29,6 +29,7 @@ body { display: flex; }
 .top a { margin-left: auto; font-weight: bold; }
 .banner { text-align: center; font-weight: bold; color: var(--yellow); }
 .banner[hidden] { display: none; }
+.stale { text-align: center; font-weight: bold; color: var(--red); font-size: 12px; }
 .big { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .label { font-weight: bold; color: var(--dim); font-size: 12px; }
 .ticks { font-size: 22px; font-weight: bold; color: var(--yellow); font-variant-numeric: tabular-nums; }
@@ -63,6 +64,7 @@ tr.done .hpbar i { background: var(--yellow); }
 </div>
 <aside id="hud">
     <div class="box top"><span class="name" id="name">…</span><span id="state"></span><a href="/" target="_blank">Runs</a></div>
+    <div class="box stale" id="stale" hidden></div>
     <div class="box banner" id="banner" hidden></div>
     <div class="box big">
         <div><div class="label">Ticks</div><div class="ticks" id="ticks">–</div></div>
@@ -122,9 +124,32 @@ async function start() {
     setInterval(refresh, 600);
 }
 
+// Numbers stay on screen when an update fails, so say how old they are: the app on
+// :7790 may have stopped (the engine and bot carry on without it), or the engine may
+// have stopped answering it.
+let lastGood = 0, lastTick = null, lastTickAt = 0;
+const clock = t => new Date(t).toLocaleTimeString();
+function stale(text) {
+    $('stale').hidden = !text;
+    if (text) $('stale').textContent = text;
+}
+
 async function refresh() {
     let s;
-    try { s = await (await fetch(`/api/runs/${encodeURIComponent(id)}/status`)).json(); } catch { return; }
+    try {
+        const res = await fetch(`/api/runs/${encodeURIComponent(id)}/status`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        s = await res.json();
+    } catch {
+        stale(lastGood ? `Can't reach the rs-speedrun app. These numbers are from ${clock(lastGood)}.` : "Can't reach the rs-speedrun app.");
+        return;
+    }
+    lastGood = Date.now();
+    const tick = s.engine?.tick ?? null;
+    if (tick !== lastTick) { lastTick = tick; lastTickAt = lastGood; }
+    stale(s.state === 'running' && lastTickAt && lastGood - lastTickAt > 5000
+        ? `The engine hasn't reported a new tick since ${clock(lastTickAt)}. These numbers may be stale.`
+        : '');
     if (!$('viewonly').hidden && $('closed').hidden) {
         if (s.mode === 'browser') watched = true;
         else if (watched && s.mode === 'headless') viewerClosed();
