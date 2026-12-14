@@ -4,9 +4,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { RS_SDK, createRun, listHiscores, listRuns, loadRuns, pauseRun, readLog, removeRun, resumeRun, startWatchdog, stopRun, switchToBrowser, switchToHeadless } from './runs';
+import { APP_PORT, RS_SDK, createRun, liveStatus, watchInfo, listHiscores, listRuns, loadRuns, pauseRun, readLog, removeRun, resumeRun, startWatchdog, stopRun, switchToBrowser, switchToHeadless } from './runs';
 
-const PORT = Number(process.env.RS_SPEEDRUN_PORT ?? 7790);
+const PORT = APP_PORT;
 
 // fail early with a useful message instead of halfway through a run
 const required: [string, string][] = [
@@ -50,6 +50,21 @@ Bun.serve({
         '/': () => new Response(Bun.file(path.join(import.meta.dir, 'index.html'))),
         '/hiscores': () => new Response(Bun.file(path.join(import.meta.dir, 'hiscores.html'))),
         '/api/hiscores': () => Response.json(listHiscores()),
+        '/watch/:id': () => new Response(Bun.file(path.join(import.meta.dir, 'watch.html'))),
+        '/api/runs/:id/watch': req => {
+            try {
+                return Response.json(watchInfo(req.params.id));
+            } catch (err) {
+                return fail(err, 404);
+            }
+        },
+        '/api/runs/:id/status': async req => {
+            try {
+                return Response.json(await liveStatus(req.params.id));
+            } catch (err) {
+                return fail(err, 404);
+            }
+        },
         '/api/runs': {
             GET: () => Response.json(listRuns()),
             POST: async req => {

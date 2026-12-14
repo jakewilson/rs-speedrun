@@ -22,6 +22,7 @@ const BOTS_DIR = path.join(RS_SDK, 'bots');
 // per-run folders, logs and hiscores belong to this app
 export const RUNS_DIR = path.join(import.meta.dir, 'runs');
 
+export const APP_PORT = Number(process.env.RS_SPEEDRUN_PORT ?? 7790);
 const PORT_BASE = 18000;
 const PORT_STEP = 10;
 
@@ -29,8 +30,16 @@ export type ClientMode = 'headless' | 'browser';
 export type RunState = 'starting' | 'running' | 'paused' | 'stopping' | 'stopped' | 'finished' | 'error';
 type ProcName = 'engine' | 'gateway' | 'lite' | 'script';
 
+export interface SkillStatus {
+    name: string;
+    level: number;
+    current: number;
+    xp: number;
+}
+
 export interface PlayerStatus {
     username: string;
+    stats?: SkillStatus[]; // engines from before 2026-12-14 evening don't send these
     playtimeTicks: number;
     totalLevel: number;
     combatLevel: number;
@@ -45,6 +54,7 @@ export interface EngineStatus {
     paused: boolean;
     tickRate: number;
     maxTotalLevel?: number;
+    xpFor99?: number;
     stopAtTotalLevel?: number;
     finished?: Finished | null;
     players: PlayerStatus[];
@@ -249,14 +259,19 @@ function chromePids(id: string): number[] {
     return res.stdout.split('\n').filter(Boolean).map(Number);
 }
 
+function botUrl(run: Run) {
+    return `http://localhost:${run.ports.web}/bot?bot=${encodeURIComponent(run.id)}&password=${encodeURIComponent(run.password)}`;
+}
+
 function openChrome(run: Run) {
-    const url = `http://localhost:${run.ports.web}/bot?bot=${encodeURIComponent(run.id)}&password=${encodeURIComponent(run.password)}`;
+    // the watch page frames the game client and shows the stats panel beside it
+    const url = `http://localhost:${APP_PORT}/watch/${encodeURIComponent(run.id)}`;
     // Background throttling off: the browser client only runs at full speed (and only
     // finishes forced moves) while it renders. Keep the window visible.
     spawnSync('open', [
         '-na', 'Google Chrome', '--args',
         `--user-data-dir=${chromeProfile(run.id)}`,
-        '--no-first-run', '--no-default-browser-check', '--new-window',
+        '--no-first-run', '--no-default-browser-check', '--new-window', '--window-size=1500,900',
         '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
         '--disable-backgrounding-occluded-windows',
         '--disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling',
@@ -776,6 +791,33 @@ export function listRuns() {
                 }
             };
         });
+}
+
+// For the watch page: the game client URL (with the account password; the app only
+// listens on 127.0.0.1) and live status. Falls back to the last poll once the engine
+// is gone, so a finished run still shows its final stats.
+export function watchInfo(id: string) {
+    const run = mustGet(id);
+    return { id: run.id, botUrl: botUrl(run) };
+}
+
+export async function liveStatus(id: string) {
+    const run = mustGet(id);
+    const active = run.state === 'running' || run.state === 'paused';
+    const status = active ? await managementFetch(run, '/run/status') : null;
+    const s = liveOf(id).samples;
+    const ticksPerSec = active && s.length >= 2 && s[s.length - 1].at > s[0].at ? ((s[s.length - 1].tick - s[0].tick) * 1000) / (s[s.length - 1].at - s[0].at) : null;
+    const engine = status ?? run.last ?? null;
+    return {
+        id: run.id,
+        state: run.state,
+        mode: run.mode,
+        tickRate: run.tickRate,
+        ticksPerSec,
+        finished: run.finished ?? null,
+        engine,
+        player: engine?.players.find(p => p.username === run.id) ?? null
+    };
 }
 
 export function readLog(id: string, name: string, bytes = 20_000): string {

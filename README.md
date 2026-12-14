@@ -48,6 +48,8 @@ The ticks in `finished.json` are the tick the level was reached. Shutting down t
 
 Watch (or clicking a headless row) opens the run in Chrome. The browser logs in over the top of the headless client using the engine's session takeover, so the player never leaves the world: no logout, no save and reload, and timers, queues or combat in progress carry on. The headless client gets sent to the title screen and exits. Headless does the reverse and closes the Chrome window. Closing the Chrome window yourself also hands the run back to headless.
 
+The Chrome window opens `http://localhost:7790/watch/<name>`: the game client in a frame, with a stats panel beside it that updates every 0.6s. It shows player ticks, world tick and ticks/s, total level against 1,881 with the XP left to max, and each skill's level (with any boost or drain), XP and progress to 99. XP uses rs-sdk's faster curve, where 99 is 998,458 XP. Per-skill stats need the engine's `/run/status` from patch 2 in `patches/rs-sdk-engine.patch`; runs on an older engine show the totals only.
+
 Keep the Chrome window visible while watching. The browser client only finishes forced moves (agility pipes, some gates) while it renders.
 
 ## Pause

@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Watch</title>
+<style>
+:root {
+    --bg: #f6f5f2; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6a66; --line: #e2e0da;
+    --accent: #2f6f4f; --warn: #a8641a; --bad: #b3362d; --gold: #9a7414; --track: #ebe9e3;
+    --mono: ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+    :root {
+        --bg: #161615; --panel: #1f1f1d; --ink: #ecebe6; --muted: #9a9993; --line: #33322f;
+        --accent: #6dbb8f; --warn: #e0a256; --bad: #ec7a70; --gold: #e2bd5a; --track: #2c2b28;
+    }
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { display: flex; background: var(--bg); color: var(--ink); font: 13px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+#game { flex: 1; min-width: 0; border: 0; height: 100%; background: #000; }
+#hud { width: 320px; flex: none; height: 100%; overflow-y: auto; background: var(--panel); border-left: 1px solid var(--line); padding: 14px 14px 18px; display: flex; flex-direction: column; gap: 14px; }
+.top { display: flex; align-items: center; gap: 8px; }
+.name { font-size: 16px; font-weight: 600; }
+.state { font-size: 11px; padding: 1px 7px; border-radius: 10px; border: 1px solid currentColor; color: var(--muted); }
+.state.running { color: var(--accent); } .state.paused { color: var(--warn); } .state.error { color: var(--bad); }
+.state.finished { color: #fff; background: var(--accent); border-color: var(--accent); }
+.top a { margin-left: auto; color: var(--muted); font-size: 12px; }
+.banner { background: var(--accent); color: #fff; border-radius: 6px; padding: 8px 10px; font-weight: 600; }
+.banner[hidden] { display: none; }
+.big { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.value { font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: 20px; font-weight: 600; }
+.value.small { font-size: 14px; font-weight: 500; }
+.total .row { display: flex; justify-content: space-between; align-items: baseline; }
+.total .value { font-size: 18px; }
+.of { color: var(--muted); font-family: var(--mono); font-size: 12px; }
+.bar { height: 6px; border-radius: 3px; background: var(--track); overflow: hidden; margin-top: 5px; }
+.bar i { display: block; height: 100%; background: var(--accent); transition: width .4s; }
+.sub { color: var(--muted); font-size: 12px; margin-top: 4px; font-family: var(--mono); }
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); padding: 0 4px 6px; }
+th.n { text-align: right; }
+td { padding: 4px; border-top: 1px solid var(--line); vertical-align: middle; }
+td.n { font-family: var(--mono); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+td.skill { width: 34%; }
+td .bar { margin-top: 0; height: 4px; }
+tr.done td.skill, tr.done td.lvl { color: var(--gold); font-weight: 600; }
+tr.done .bar i { background: var(--gold); }
+.boost { color: var(--accent); font-size: 11px; }
+.drain { color: var(--bad); font-size: 11px; }
+.note { color: var(--muted); font-size: 12px; margin: 0; }
+</style>
+</head>
+<body>
+<iframe id="game" title="Game client" allow="autoplay"></iframe>
+<aside id="hud">
+    <div class="top"><span class="name" id="name">…</span><span class="state" id="state"></span><a href="/" target="_blank">Runs</a></div>
+    <div class="banner" id="banner" hidden></div>
+    <div class="big">
+        <div><div class="label">Ticks</div><div class="value" id="ticks">–</div></div>
+        <div><div class="label">World tick</div><div class="value small" id="world">–</div><div class="sub" id="rate"></div></div>
+    </div>
+    <div class="total">
+        <div class="row"><span class="label">Total level</span><span><span class="value" id="total">–</span> <span class="of" id="max"></span></span></div>
+        <div class="bar"><i id="totalBar" style="width:0"></i></div>
+        <div class="sub" id="toMax"></div>
+    </div>
+    <div id="skills"></div>
+</aside>
+<script>
+const id = decodeURIComponent(location.pathname.split('/').pop());
+const $ = s => document.getElementById(s);
+const fmt = n => n == null ? '–' : Number(n).toLocaleString();
+const short = n => n >= 1e6 ? (n / 1e6).toFixed(n >= 1e7 ? 1 : 2) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(n >= 1e4 ? 0 : 1) + 'k' : String(n);
+const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+
+async function start() {
+    const res = await fetch(`/api/runs/${encodeURIComponent(id)}/watch`);
+    if (!res.ok) { $('name').textContent = `No run named ${id}`; return; }
+    const info = await res.json();
+    document.title = `Watch ${info.id}`;
+    $('game').src = info.botUrl;
+    refresh();
+    setInterval(refresh, 600);
+}
+
+async function refresh() {
+    let s;
+    try { s = await (await fetch(`/api/runs/${encodeURIComponent(id)}/status`)).json(); } catch { return; }
+    const p = s.player, e = s.engine;
+    const max = e?.maxTotalLevel ?? 1881;
+    const xp99 = e?.xpFor99 ?? 13034431;
+    const maxed = s.state === 'finished' && (p?.totalLevel ?? 0) >= max;
+
+    $('name').textContent = s.id;
+    $('state').className = `state ${s.state}`;
+    $('state').textContent = s.state === 'finished' ? (maxed ? 'maxed' : 'hit target') : s.state;
+    $('ticks').textContent = fmt(p?.playtimeTicks);
+    $('world').textContent = fmt(e?.tick);
+    $('rate').textContent = s.ticksPerSec == null ? `${s.tickRate} ms ticks` : `${s.ticksPerSec.toFixed(1)}/s · ${s.tickRate} ms`;
+    $('total').textContent = fmt(p?.totalLevel);
+    $('max').textContent = `/ ${fmt(max)}`;
+    $('totalBar').style.width = `${Math.min(100, (p?.totalLevel ?? 0) / max * 100)}%`;
+
+    $('banner').hidden = !s.finished;
+    if (s.finished) {
+        $('banner').textContent = `${maxed ? 'Maxed' : `Reached ${fmt(s.finished.totalLevel)}`} at ${fmt(s.finished.playtimeTicks)} ticks`;
+    }
+
+    const stats = p?.stats;
+    if (!stats) {
+        $('toMax').textContent = '';
+        $('skills').innerHTML = '<p class="note">This run\'s engine is older and doesn\'t report per-skill stats. Runs started from now on do.</p>';
+        return;
+    }
+    const left = stats.reduce((sum, k) => sum + Math.max(0, xp99 - k.xp), 0);
+    $('toMax').textContent = left > 0 ? `${fmt(left)} XP to max` : 'every skill at 99';
+    $('skills').innerHTML = `<table><thead><tr><th>Skill</th><th class="n">Lvl</th><th class="n">XP</th><th>To 99</th></tr></thead><tbody>${
+        stats.map(k => {
+            const diff = k.current - k.level;
+            const mod = diff > 0 ? ` <span class="boost">+${diff}</span>` : diff < 0 ? ` <span class="drain">${diff}</span>` : '';
+            const pct = Math.min(100, k.xp / xp99 * 100);
+            return `<tr class="${k.level >= 99 ? 'done' : ''}">
+                <td class="skill">${cap(k.name)}</td>
+                <td class="n lvl">${k.level}${mod}</td>
+                <td class="n" title="${fmt(k.xp)} XP">${short(k.xp)}</td>
+                <td><div class="bar"><i style="width:${pct}%"></i></div></td>
+            </tr>`;
+        }).join('')
+    }</tbody></table>`;
+}
+
+start();
+</script>
+</body>
+</html>
