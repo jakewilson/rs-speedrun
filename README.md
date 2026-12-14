@@ -28,6 +28,8 @@ Starting a run named `maxrun7`:
 4. Starts the client: the headless lite runner, or a dedicated Chrome window with background throttling off.
 5. If you gave a script, runs it in the rs-sdk folder once the player is in game, with the run's bot.env loaded into its environment (`BOT_USERNAME`, `PASSWORD`, `GATEWAY_URL`, plus `RUN_ID` and `RUN_DIR`).
 
+The pages copy the 2004 RuneScape website (the rs-sdk hiscores page and the Lost City title page). Shared styles are in `rs.css`; the images (skill icons, stone textures, the hiscores frame) are served from rs-sdk's `server/engine/public/img` at `/img/`, so this repo doesn't carry copies.
+
 Every process is detached and logs to `runs/<name>/*.log`, so restarting the manager doesn't touch running runs. `run.json` in each folder is how it finds them again.
 
 ## Ticks

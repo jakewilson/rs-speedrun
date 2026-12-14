@@ -4,70 +4,55 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Watch</title>
+<link rel="stylesheet" href="/rs.css">
 <style>
-:root {
-    --bg: #f6f5f2; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6a66; --line: #e2e0da;
-    --accent: #2f6f4f; --warn: #a8641a; --bad: #b3362d; --gold: #9a7414; --track: #ebe9e3;
-    --mono: ui-monospace, "SF Mono", Menlo, monospace;
-}
-@media (prefers-color-scheme: dark) {
-    :root {
-        --bg: #161615; --panel: #1f1f1d; --ink: #ecebe6; --muted: #9a9993; --line: #33322f;
-        --accent: #6dbb8f; --warn: #e0a256; --bad: #ec7a70; --gold: #e2bd5a; --track: #2c2b28;
-    }
-}
-* { box-sizing: border-box; }
-html, body { height: 100%; margin: 0; }
-body { display: flex; background: var(--bg); color: var(--ink); font: 13px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+html, body { height: 100%; }
+body { display: flex; }
 #game { flex: 1; min-width: 0; border: 0; height: 100%; background: #000; }
-#hud { width: 320px; flex: none; height: 100%; overflow-y: auto; background: var(--panel); border-left: 1px solid var(--line); padding: 14px 14px 18px; display: flex; flex-direction: column; gap: 14px; }
-.top { display: flex; align-items: center; gap: 8px; }
-.name { font-size: 16px; font-weight: 600; }
-.state { font-size: 11px; padding: 1px 7px; border-radius: 10px; border: 1px solid currentColor; color: var(--muted); }
-.state.running { color: var(--accent); } .state.paused { color: var(--warn); } .state.error { color: var(--bad); }
-.state.finished { color: #fff; background: var(--accent); border-color: var(--accent); }
-.top a { margin-left: auto; color: var(--muted); font-size: 12px; }
-.banner { background: var(--accent); color: #fff; border-radius: 6px; padding: 8px 10px; font-weight: 600; }
+#hud { width: 330px; flex: none; height: 100%; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 10px; border-left: 3pt outset var(--stone); }
+#hud .box { padding: 8px 10px; }
+.top { display: flex; align-items: baseline; gap: 8px; }
+.top .name { font-size: 15px; font-weight: bold; }
+.top a { margin-left: auto; font-weight: bold; }
+.banner { text-align: center; font-weight: bold; color: var(--yellow); }
 .banner[hidden] { display: none; }
-.big { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
-.value { font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: 20px; font-weight: 600; }
-.value.small { font-size: 14px; font-weight: 500; }
-.total .row { display: flex; justify-content: space-between; align-items: baseline; }
-.total .value { font-size: 18px; }
-.of { color: var(--muted); font-family: var(--mono); font-size: 12px; }
-.bar { height: 6px; border-radius: 3px; background: var(--track); overflow: hidden; margin-top: 5px; }
-.bar i { display: block; height: 100%; background: var(--accent); transition: width .4s; }
-.sub { color: var(--muted); font-size: 12px; margin-top: 4px; font-family: var(--mono); }
-table { width: 100%; border-collapse: collapse; }
-th { text-align: left; font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); padding: 0 4px 6px; }
-th.n { text-align: right; }
-td { padding: 4px; border-top: 1px solid var(--line); vertical-align: middle; }
-td.n { font-family: var(--mono); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
-td.skill { width: 34%; }
-td .bar { margin-top: 0; height: 4px; }
-tr.done td.skill, tr.done td.lvl { color: var(--gold); font-weight: 600; }
-tr.done .bar i { background: var(--gold); }
-.boost { color: var(--accent); font-size: 11px; }
-.drain { color: var(--bad); font-size: 11px; }
-.note { color: var(--muted); font-size: 12px; margin: 0; }
+.big { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.label { font-weight: bold; color: var(--dim); font-size: 12px; }
+.ticks { font-size: 22px; font-weight: bold; color: var(--yellow); font-variant-numeric: tabular-nums; }
+.world { font-size: 15px; font-weight: bold; font-variant-numeric: tabular-nums; }
+.rate { color: var(--dim); font-size: 12px; }
+.total .row { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 4px; }
+.total .value { font-size: 17px; font-weight: bold; font-variant-numeric: tabular-nums; }
+.total .of { color: var(--dim); }
+.total .hpbar { height: 8px; }
+.tomax { color: var(--dim); font-size: 12px; margin-top: 4px; }
+#skills table { width: 100%; }
+#skills th { font-size: 12px; padding: 0 3px 4px; border-bottom: 2px solid var(--brown); }
+#skills td { padding: 3px; border-bottom: 1px solid #1a1a1a; vertical-align: middle; }
+#skills td.skill { white-space: nowrap; }
+#skills td.barcell { width: 70px; }
+tr.done td.skill, tr.done td.lvl { color: var(--yellow); font-weight: bold; }
+tr.done .hpbar i { background: var(--yellow); }
+.boost { color: var(--green); font-size: 11px; font-weight: bold; }
+.drain { color: var(--red); font-size: 11px; font-weight: bold; }
+.note { color: var(--dim); font-size: 12px; margin: 0; }
 </style>
 </head>
 <body>
 <iframe id="game" title="Game client" allow="autoplay"></iframe>
 <aside id="hud">
-    <div class="top"><span class="name" id="name">…</span><span class="state" id="state"></span><a href="/" target="_blank">Runs</a></div>
-    <div class="banner" id="banner" hidden></div>
-    <div class="big">
-        <div><div class="label">Ticks</div><div class="value" id="ticks">–</div></div>
-        <div><div class="label">World tick</div><div class="value small" id="world">–</div><div class="sub" id="rate"></div></div>
+    <div class="box top"><span class="name" id="name">…</span><span id="state"></span><a href="/" target="_blank">Runs</a></div>
+    <div class="box banner" id="banner" hidden></div>
+    <div class="box big">
+        <div><div class="label">Ticks</div><div class="ticks" id="ticks">–</div></div>
+        <div><div class="label">World tick</div><div class="world" id="world">–</div><div class="rate" id="rate"></div></div>
     </div>
-    <div class="total">
+    <div class="box total">
         <div class="row"><span class="label">Total level</span><span><span class="value" id="total">–</span> <span class="of" id="max"></span></span></div>
-        <div class="bar"><i id="totalBar" style="width:0"></i></div>
-        <div class="sub" id="toMax"></div>
+        <div class="hpbar"><i id="totalBar" style="width:0"></i></div>
+        <div class="tomax" id="toMax"></div>
     </div>
-    <div id="skills"></div>
+    <div class="box" id="skills"></div>
 </aside>
 <script>
 const id = decodeURIComponent(location.pathname.split('/').pop());
@@ -95,7 +80,7 @@ async function refresh() {
     const maxed = s.state === 'finished' && (p?.totalLevel ?? 0) >= max;
 
     $('name').textContent = s.id;
-    $('state').className = `state ${s.state}`;
+    $('state').className = `st-${s.state}`;
     $('state').textContent = s.state === 'finished' ? (maxed ? 'maxed' : 'hit target') : s.state;
     $('ticks').textContent = fmt(p?.playtimeTicks);
     $('world').textContent = fmt(e?.tick);
@@ -117,16 +102,16 @@ async function refresh() {
     }
     const left = stats.reduce((sum, k) => sum + Math.max(0, xp99 - k.xp), 0);
     $('toMax').textContent = left > 0 ? `${fmt(left)} XP to max` : 'every skill at 99';
-    $('skills').innerHTML = `<table><thead><tr><th>Skill</th><th class="n">Lvl</th><th class="n">XP</th><th>To 99</th></tr></thead><tbody>${
+    $('skills').innerHTML = `<table><thead><tr><th>Skill</th><th class="num">Level</th><th class="num">XP</th><th>To 99</th></tr></thead><tbody>${
         stats.map(k => {
             const diff = k.current - k.level;
             const mod = diff > 0 ? ` <span class="boost">+${diff}</span>` : diff < 0 ? ` <span class="drain">${diff}</span>` : '';
             const pct = Math.min(100, k.xp / xp99 * 100);
             return `<tr class="${k.level >= 99 ? 'done' : ''}">
-                <td class="skill">${cap(k.name)}</td>
-                <td class="n lvl">${k.level}${mod}</td>
-                <td class="n" title="${fmt(k.xp)} XP">${short(k.xp)}</td>
-                <td><div class="bar"><i style="width:${pct}%"></i></div></td>
+                <td class="skill"><img class="skillicon" src="/img/skill/${k.name}.png" alt="">${cap(k.name)}</td>
+                <td class="num lvl">${k.level}${mod}</td>
+                <td class="num" title="${fmt(k.xp)} XP">${short(k.xp)}</td>
+                <td class="barcell"><div class="hpbar"><i style="width:${pct}%"></i></div></td>
             </tr>`;
         }).join('')
     }</tbody></table>`;

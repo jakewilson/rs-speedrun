@@ -1,0 +1,100 @@
+/* RuneScape 2004 website look, after the rs-sdk hiscores page and the Lost City title
+   page: black boxes with bevelled grey borders on dark stone, Arial 13px, white text,
+   green links, grey stone and dark red buttons. Images come from rs-sdk's public/img. */
+
+:root {
+    --white: #ffffff;
+    --dim: #a8a8a8;
+    --link: #90c040;
+    --yellow: #ffe139;
+    --orange: #ffbb22;
+    --red: #e10505;
+    --green: #04a800;
+    --lblue: #9db8c3;
+    --brown: #382418;
+    --stone: #373737;
+    --hpred: #570700;
+}
+
+* { box-sizing: border-box; }
+
+body {
+    margin: 0;
+    color: var(--white);
+    font: 13px/1.35 Arial, Helvetica, sans-serif;
+    /* stoneback.gif darkened to the title page's black cobblestone */
+    background: linear-gradient(rgba(0, 0, 0, .8), rgba(0, 0, 0, .8)), url(/img/stoneback.gif) #000;
+}
+
+a, a:visited { color: var(--link); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+/* black box with the bevelled grey frame used on both pages */
+.box {
+    background: #000;
+    border: 3pt outset var(--stone);
+    padding: 10px 12px;
+}
+.box > h2 {
+    margin: 0 0 10px;
+    font-size: 13px;
+    font-weight: bold;
+    text-align: center;
+}
+.boxe { background: #000; border: 2px solid var(--brown); }
+
+/* grey stone bar, like "Account Centre" on the title page */
+.btn {
+    display: inline-block;
+    font: bold 13px Arial, Helvetica, sans-serif;
+    color: var(--white);
+    text-shadow: 1px 1px 0 #000;
+    background: url(/img/stoneback.gif) #555;
+    border: 2px outset #8a8a8a;
+    padding: 3px 12px;
+    cursor: pointer;
+    white-space: nowrap;
+}
+.btn:hover:not(:disabled) { filter: brightness(1.15); }
+.btn:active:not(:disabled) { border-style: inset; }
+.btn:disabled { filter: grayscale(1) brightness(.55); cursor: default; }
+/* dark red stone, like "Play Game" */
+.btn.red { color: var(--white); background: linear-gradient(#b81c10, #6a0800); border-color: #a70700; }
+.btn.small { font-size: 12px; padding: 1px 8px; }
+
+input, select {
+    font: 13px Arial, Helvetica, sans-serif;
+    color: #000;
+    background: #fff;
+    border: 2px inset #8a8a8a;
+    padding: 2px 4px;
+}
+select { background: #b1977e; }
+label { display: flex; flex-direction: column; gap: 2px; font-weight: bold; }
+
+table { border-collapse: collapse; }
+th { font-weight: bold; text-align: left; white-space: nowrap; }
+.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* text colours from the hiscores page */
+.white { color: var(--white); }
+.dim { color: var(--dim); }
+.yellow { color: var(--yellow); }
+.orange { color: var(--orange); }
+.red { color: var(--red); }
+.green { color: var(--green); }
+.lblue { color: var(--lblue); }
+
+/* run states */
+.st-running { color: var(--green); font-weight: bold; }
+.st-paused { color: var(--orange); font-weight: bold; }
+.st-starting, .st-stopping { color: var(--dim); font-weight: bold; }
+.st-stopped, .st-removed { color: var(--lblue); font-weight: bold; }
+.st-error { color: var(--red); font-weight: bold; }
+.st-finished { color: var(--yellow); font-weight: bold; }
+
+/* health-bar style progress: green over dark red */
+.hpbar { height: 6px; background: var(--hpred); border: 1px solid #000; }
+.hpbar i { display: block; height: 100%; background: var(--green); }
+
+.skillicon { width: 16px; height: 16px; vertical-align: middle; margin-right: 4px; image-rendering: pixelated; }

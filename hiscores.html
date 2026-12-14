@@ -3,57 +3,50 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Run hiscores</title>
+<title>RS Speedrun Hiscores</title>
+<link rel="stylesheet" href="/rs.css">
 <style>
-:root {
-    --bg: #f6f5f2; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6a66; --line: #e2e0da;
-    --accent: #2f6f4f; --warn: #a8641a; --bad: #b3362d; --idle: #8a8984; --gold: #9a7414;
-    --mono: ui-monospace, "SF Mono", Menlo, monospace;
+/* the 600px stone-and-vine frame from the rs-sdk hiscores page */
+body { background: #000; }
+.page { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 16px 0; }
+.frame { width: 600px; }
+.edge { display: flex; }
+.edge img { display: block; }
+.middle { background: url(/img/background2.jpg) repeat-y; padding: 22px 0 18px; display: flex; flex-direction: column; align-items: center; gap: 16px; }
+.titlebox { width: 350px; padding: 4px; text-align: center; }
+.titlebox b { display: block; }
+.tablebox { width: 500px; padding: 6px 8px; min-height: 200px; }
+#scores { width: 100%; }
+#scores th, #scores td { padding: 2px 4px; }
+#scores td { white-space: nowrap; }
+tr.maxed .rank, tr.maxed .name { color: var(--yellow); }
+.empty { text-align: center; color: var(--dim); padding: 30px 0; }
+.legend { width: 500px; color: var(--dim); font-size: 12px; text-align: center; text-shadow: 1px 1px 0 #000; }
+@media (max-width: 620px) {
+    .frame { width: 100%; }
+    .edge { display: none; }
+    .titlebox, .tablebox, .legend { width: calc(100% - 32px); }
 }
-@media (prefers-color-scheme: dark) {
-    :root {
-        --bg: #161615; --panel: #1f1f1d; --ink: #ecebe6; --muted: #9a9993; --line: #33322f;
-        --accent: #6dbb8f; --warn: #e0a256; --bad: #ec7a70; --idle: #77766f; --gold: #e2bd5a;
-    }
-}
-* { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-main { max-width: 1100px; margin: 0 auto; padding: 20px 16px 40px; }
-h1 { font-size: 18px; margin: 0 0 6px; font-weight: 600; display: flex; align-items: baseline; gap: 8px; }
-h1 a { margin-left: auto; font-size: 13px; font-weight: 500; color: var(--accent); }
-p.lede { margin: 0 0 16px; color: var(--muted); font-size: 13px; }
-.tablewrap { overflow-x: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
-table { width: 100%; border-collapse: collapse; }
-th { text-align: left; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); padding: 8px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; }
-td { padding: 10px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; }
-tr:last-child td { border-bottom: none; }
-.num { font-family: var(--mono); font-variant-numeric: tabular-nums; text-align: right; }
-.rank { color: var(--muted); width: 36px; }
-tr.maxed .rank { color: var(--gold); font-weight: 700; }
-.name { font-weight: 600; }
-.ticks { font-size: 16px; font-weight: 600; }
-.bar { width: 120px; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; display: inline-block; vertical-align: middle; margin-left: 8px; }
-.bar i { display: block; height: 100%; background: var(--accent); }
-.state { display: inline-block; font-size: 12px; padding: 1px 7px; border-radius: 10px; border: 1px solid currentColor; color: var(--idle); }
-.state.maxed { color: #fff; background: var(--accent); border-color: var(--accent); }
-.state.running { color: var(--accent); } .state.paused { color: var(--warn); } .state.error { color: var(--bad); }
-.sub { color: var(--muted); font-size: 12px; }
-.empty { padding: 28px; text-align: center; color: var(--muted); }
 </style>
 </head>
 <body>
-<main>
-<h1>Hiscores <a href="/">Runs</a></h1>
-<p class="lede">Ticks are the account's own playtime ticks from first login. Maxed runs rank by fewest ticks; the rest by total level, then ticks.</p>
-<div class="tablewrap">
-<table>
-    <thead><tr>
-        <th class="num">#</th><th>Account</th><th>Total level</th><th class="num">Ticks</th><th class="num">World tick</th><th>Status</th><th class="num">Tick ms</th><th>Started</th>
-    </tr></thead>
-    <tbody id="rows"><tr><td colspan="8" class="empty">Loading…</td></tr></tbody>
-</table>
-</div>
-</main>
+<div class="page"><div class="frame">
+    <div class="edge"><img src="/img/edge_a.jpg" width="100" height="43" alt=""><img src="/img/edge_c.jpg" width="400" height="42" alt=""><img src="/img/edge_d.jpg" width="100" height="43" alt=""></div>
+    <div class="middle">
+        <div class="boxe titlebox">
+            <b>RS Speedrun Hiscores</b>
+            <a href="/">Runs</a>
+        </div>
+        <div class="boxe tablebox">
+            <table id="scores">
+                <thead><tr><th class="num">Rank</th><th>Name</th><th class="num">Level</th><th class="num">Ticks</th><th>Status</th></tr></thead>
+                <tbody id="rows"><tr><td colspan="5" class="empty">Loading…</td></tr></tbody>
+            </table>
+        </div>
+        <div class="legend">Level is total level. Ticks are the account's own ticks from first login. Maxed runs rank by fewest ticks, the rest by level, then ticks.</div>
+    </div>
+    <div class="edge"><img src="/img/edge_g2.jpg" width="100" height="77" alt=""><img src="/img/edge_c.jpg" width="400" height="42" alt=""><img src="/img/edge_h2.jpg" width="100" height="77" alt=""></div>
+</div></div>
 <script>
 const fmt = n => n == null ? '–' : Number(n).toLocaleString();
 function esc(s) { return String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]); }
@@ -64,26 +57,22 @@ async function refresh() {
     try { rows = await (await fetch('/api/hiscores')).json(); } catch { return; }
     const body = document.getElementById('rows');
     if (rows.length === 0) {
-        body.innerHTML = '<tr><td colspan="8" class="empty">No runs yet.</td></tr>';
+        body.innerHTML = '<tr><td colspan="5" class="empty">No runs yet.</td></tr>';
         return;
     }
     body.innerHTML = rows.map((e, i) => {
-        const max = e.maxTotalLevel ?? 1881;
-        const pct = Math.min(100, e.totalLevel / max * 100);
         const status = e.maxed
-            ? `<span class="state maxed">maxed</span>`
+            ? '<span class="st-finished">Maxed</span>'
             : e.reachedTarget
-              ? `<span class="state">stopped at target ${fmt(e.target)}</span>`
-              : `<span class="state ${e.state}">${e.state === 'removed' ? 'ended' : e.state}</span>`;
-        return `<tr class="${e.maxed ? 'maxed' : ''}">
+              ? `<span class="st-stopped">Hit ${fmt(e.target)}</span>`
+              : `<span class="st-${e.state}">${e.state === 'removed' ? 'Ended' : e.state.charAt(0).toUpperCase() + e.state.slice(1)}</span>`;
+        const info = `World tick ${fmt(e.worldTick)} · ${e.tickRate} ms ticks · started ${when(e.createdAt)}`;
+        return `<tr class="${e.maxed ? 'maxed' : ''}" title="${esc(info)}">
             <td class="num rank">${i + 1}</td>
             <td class="name">${esc(e.account)}</td>
-            <td><span class="num">${fmt(e.totalLevel)}</span><span class="bar"><i style="width:${pct}%"></i></span></td>
-            <td class="num ticks">${fmt(e.playtimeTicks)}</td>
-            <td class="num">${fmt(e.worldTick)}</td>
+            <td class="num">${fmt(e.totalLevel)}</td>
+            <td class="num">${fmt(e.playtimeTicks)}</td>
             <td>${status}</td>
-            <td class="num">${e.tickRate}</td>
-            <td class="sub">${when(e.createdAt)}</td>
         </tr>`;
     }).join('');
 }

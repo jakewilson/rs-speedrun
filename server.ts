@@ -50,6 +50,14 @@ Bun.serve({
         '/': () => new Response(Bun.file(path.join(import.meta.dir, 'index.html'))),
         '/hiscores': () => new Response(Bun.file(path.join(import.meta.dir, 'hiscores.html'))),
         '/api/hiscores': () => Response.json(listHiscores()),
+        '/rs.css': () => new Response(Bun.file(path.join(import.meta.dir, 'rs.css'))),
+        // RS website images (skill icons, stone textures, hiscores frame) straight from rs-sdk
+        '/img/*': req => {
+            const imgDir = path.join(RS_SDK, 'server/engine/public/img');
+            const file = path.resolve(imgDir, decodeURIComponent(new URL(req.url).pathname.slice('/img/'.length)));
+            if (!file.startsWith(imgDir + path.sep) || !fs.existsSync(file)) return new Response('not found', { status: 404 });
+            return new Response(Bun.file(file), { headers: { 'Cache-Control': 'max-age=3600' } });
+        },
         '/watch/:id': () => new Response(Bun.file(path.join(import.meta.dir, 'watch.html'))),
         '/api/runs/:id/watch': req => {
             try {

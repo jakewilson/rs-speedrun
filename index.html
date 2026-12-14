@@ -3,95 +3,81 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>RS speedrun</title>
+<title>RS Speedrun</title>
+<link rel="stylesheet" href="/rs.css">
 <style>
-:root {
-    --bg: #f6f5f2; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6a66; --line: #e2e0da;
-    --accent: #2f6f4f; --warn: #a8641a; --bad: #b3362d; --idle: #8a8984; --sel: #eef4ef;
-    --mono: ui-monospace, "SF Mono", Menlo, monospace;
-}
-@media (prefers-color-scheme: dark) {
-    :root {
-        --bg: #161615; --panel: #1f1f1d; --ink: #ecebe6; --muted: #9a9993; --line: #33322f;
-        --accent: #6dbb8f; --warn: #e0a256; --bad: #ec7a70; --idle: #77766f; --sel: #24302a;
-    }
-}
-* { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-main { max-width: 1280px; margin: 0 auto; padding: 20px 16px 40px; }
-h1 { font-size: 18px; margin: 0 0 16px; font-weight: 600; }
-h1 { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; }
-h1 span { color: var(--muted); font-weight: 400; font-size: 13px; }
-.toplink { margin-left: auto; font-size: 13px; font-weight: 500; color: var(--accent); }
-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; margin-bottom: 16px; }
-label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); }
-input, select { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 6px 8px; }
-input[name=name] { width: 130px; } input[name=tickRate] { width: 95px; } input[name=stopAtTotalLevel] { width: 100px; } input[name=script] { width: 320px; font-family: var(--mono); font-size: 12px; }
-button { font: inherit; font-size: 13px; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 5px 10px; cursor: pointer; }
-button:hover:not(:disabled) { border-color: var(--muted); }
-button:disabled { opacity: .45; cursor: default; }
-button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-#formError { color: var(--bad); font-size: 13px; flex-basis: 100%; }
+main { max-width: 1180px; margin: 0 auto; padding: 24px 16px 40px; display: flex; flex-direction: column; gap: 14px; }
+.header { display: flex; align-items: center; gap: 16px; }
+.header .title { font-size: 22px; font-weight: bold; letter-spacing: .02em; }
+.header .title span { color: var(--yellow); }
+.header .tag { color: var(--dim); }
+.header nav { margin-left: auto; font-weight: bold; }
+form { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: end; justify-content: center; }
+input[name=name] { width: 120px; } input[name=tickRate] { width: 90px; } input[name=stopAtTotalLevel] { width: 100px; } input[name=script] { width: 330px; }
+#formError { color: var(--red); flex-basis: 100%; text-align: center; font-weight: bold; }
 #formError:empty { display: none; }
-.tablewrap { overflow-x: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
-table { width: 100%; border-collapse: collapse; }
-th { text-align: left; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); padding: 8px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
-td { padding: 9px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; vertical-align: middle; }
-tr:last-child td { border-bottom: none; }
-tbody tr { cursor: pointer; }
-tbody tr:hover { background: color-mix(in srgb, var(--sel) 60%, transparent); }
-tbody tr.sel { background: var(--sel); }
-.num { font-family: var(--mono); font-variant-numeric: tabular-nums; text-align: right; }
-.tick { font-size: 16px; font-weight: 600; }
-.name { font-weight: 600; }
-.sub { color: var(--muted); font-size: 12px; }
-.state { display: inline-block; font-size: 12px; padding: 1px 7px; border-radius: 10px; border: 1px solid currentColor; }
-.state.running { color: var(--accent); } .state.paused { color: var(--warn); } .state.starting, .state.stopping { color: var(--muted); }
-.state.stopped { color: var(--idle); } .state.error { color: var(--bad); }
-.state.finished { color: #fff; background: var(--accent); border-color: var(--accent); }
-.procs { display: flex; gap: 8px; font-family: var(--mono); font-size: 12px; }
-.proc::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 3px; background: var(--idle); vertical-align: 1px; }
-.proc.up::before { background: var(--accent); }
-.proc.down::before { background: var(--bad); }
+.tablewrap { overflow-x: auto; }
+#runs { width: 100%; }
+#runs th { padding: 4px 8px 6px; border-bottom: 2px solid var(--brown); }
+#runs td { padding: 6px 8px; border-bottom: 1px solid #1e1e1e; white-space: nowrap; vertical-align: middle; }
+#runs tbody tr { cursor: pointer; }
+#runs tbody tr:hover { background: #121212; }
+#runs tbody tr.sel { background: var(--brown); }
+.name { font-weight: bold; }
+.sub { color: var(--dim); font-size: 12px; }
+.tick { color: var(--yellow); font-weight: bold; font-size: 15px; }
+.procs { display: flex; gap: 8px; font-size: 12px; font-weight: bold; }
+.proc::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 3px; background: #444; border: 1px solid #000; vertical-align: -1px; }
+.proc.up::before { background: var(--green); }
+.proc.down::before { background: var(--red); }
 .acts { display: flex; gap: 6px; }
-.note { color: var(--warn); font-size: 12px; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
-.err { color: var(--bad); }
-.empty { padding: 28px; text-align: center; color: var(--muted); }
-#detail { margin-top: 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+.note { color: var(--orange); font-size: 12px; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+.note.err { color: var(--red); }
+.empty { padding: 24px; text-align: center; color: var(--dim); cursor: default; }
 #detail[hidden] { display: none; }
-#detail .head { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; margin-bottom: 10px; font-size: 13px; }
+#detail .head { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; margin-bottom: 8px; }
 #detail .tabs { display: flex; gap: 4px; margin-left: auto; }
-#detail .tabs button.on { border-color: var(--ink); }
-pre { margin: 0; max-height: 420px; overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 10px; font: 12px/1.45 var(--mono); white-space: pre-wrap; word-break: break-all; }
+#detail .tabs .btn.on { border-style: inset; filter: brightness(1.3); }
+pre { margin: 0; max-height: 420px; overflow: auto; background: #050505; border: 2px inset #333; padding: 8px; color: #cfcfcf; font: 12px/1.45 ui-monospace, Menlo, monospace; white-space: pre-wrap; word-break: break-all; }
 </style>
 </head>
 <body>
 <main>
-<h1>RS speedrun <span>one fresh server per run; click a headless run to watch it in Chrome</span><a class="toplink" href="/hiscores">Hiscores</a></h1>
-
-<form id="newRun">
-    <label>Account name<input name="name" required maxlength="12" pattern="[a-z0-9_]{1,12}" placeholder="maxrun7" autocomplete="off"></label>
-    <label>Client<select name="mode"><option value="headless">Headless</option><option value="browser">Browser</option></select></label>
-    <label>Tick ms<input name="tickRate" type="number" min="20" step="10" placeholder="from .env"></label>
-    <label>Stop at total<input name="stopAtTotalLevel" placeholder="1881 (max)" autocomplete="off"></label>
-    <label>Script (optional, runs in the rs-sdk folder once in game)<input name="script" placeholder="bun bots/maxkit/supervisor.ts" autocomplete="off"></label>
-    <button class="primary" type="submit">Start run</button>
-    <div id="formError"></div>
-</form>
-
-<div class="tablewrap">
-<table>
-    <thead><tr>
-        <th>Run</th><th>State</th><th>Client</th><th class="num">World tick</th><th class="num">Player ticks</th>
-        <th class="num">Total lvl</th><th class="num">Ticks/s</th><th>Processes</th><th>Running for</th><th></th>
-    </tr></thead>
-    <tbody id="rows"></tbody>
-</table>
+<div class="box header">
+    <div class="title">RS <span>Speedrun</span></div>
+    <div class="tag">One fresh server per run. Click a headless run to watch it.</div>
+    <nav><a href="/hiscores">Hiscores</a></nav>
 </div>
 
-<section id="detail" hidden>
+<div class="box">
+    <h2>Start a new run</h2>
+    <form id="newRun">
+        <label>Account name<input name="name" required maxlength="12" pattern="[a-z0-9_]{1,12}" placeholder="maxrun7" autocomplete="off"></label>
+        <label>Client<select name="mode"><option value="headless">Headless</option><option value="browser">Browser</option></select></label>
+        <label>Tick ms<input name="tickRate" type="number" min="20" step="10" placeholder="from .env"></label>
+        <label>Stop at total<input name="stopAtTotalLevel" placeholder="1881 (max)" autocomplete="off"></label>
+        <label>Script (optional, runs in the rs-sdk folder once in game)<input name="script" placeholder="bun bots/maxkit/supervisor.ts" autocomplete="off"></label>
+        <button class="btn red" type="submit">Start run</button>
+        <div id="formError"></div>
+    </form>
+</div>
+
+<div class="box">
+    <h2>Runs</h2>
+    <div class="tablewrap">
+    <table id="runs">
+        <thead><tr>
+            <th>Run</th><th>State</th><th>Client</th><th class="num">World tick</th><th class="num">Player ticks</th>
+            <th class="num">Total lvl</th><th class="num">Ticks/s</th><th>Processes</th><th>Running for</th><th></th>
+        </tr></thead>
+        <tbody id="rows"></tbody>
+    </table>
+    </div>
+</div>
+
+<section class="box" id="detail" hidden>
     <div class="head">
-        <span class="name" id="dName"></span>
+        <span class="name yellow" id="dName"></span>
         <span class="sub" id="dInfo"></span>
         <div class="tabs" id="dTabs"></div>
     </div>
@@ -144,12 +130,12 @@ function stateLabel(r) {
 
 function buttons(r) {
     const busy = r.switching || [...pending].some(k => k.startsWith(r.id));
-    const b = (action, text, enabled, cls = '') => `<button class="${cls}" data-id="${r.id}" data-act="${action}" ${enabled && !busy ? '' : 'disabled'}>${text}</button>`;
+    const b = (action, text, enabled, cls = '') => `<button class="btn small ${cls}" data-id="${r.id}" data-act="${action}" ${enabled && !busy ? '' : 'disabled'}>${text}</button>`;
     if (r.state === 'stopped' || r.state === 'error' || r.state === 'finished') return b('remove', 'Remove', true);
     const out = [];
     out.push(r.mode === 'headless' ? b('browser', 'Watch', r.state === 'running') : b('headless', 'Headless', r.state === 'running'));
     out.push(r.state === 'paused' ? b('resume', 'Resume', true) : b('pause', 'Pause', r.state === 'running'));
-    out.push(b('stop', 'Stop', r.state !== 'stopping'));
+    out.push(b('stop', 'Stop', r.state !== 'stopping', 'red'));
     return out.join('');
 }
 
@@ -166,10 +152,10 @@ function render() {
         const extra = r.error ? `<div class="note err">${esc(r.error)}</div>` : r.note ? `<div class="note">${esc(r.note)}</div>` : '';
         return `<tr data-id="${r.id}" class="${r.id === selected ? 'sel' : ''}">
             <td><div class="name">${esc(r.id)}</div><div class="sub">:${r.ports.web} · ${r.tickRate} ms</div></td>
-            <td><span class="state ${r.state}">${stateLabel(r)}</span>${extra}</td>
+            <td><span class="st-${r.state}">${stateLabel(r)}</span>${extra}</td>
             <td>${client}</td>
-            <td class="num tick">${fmt(r.last?.tick)}</td>
-            <td class="num">${fmt(p?.playtimeTicks)}</td>
+            <td class="num">${fmt(r.last?.tick)}</td>
+            <td class="num tick">${fmt(p?.playtimeTicks)}</td>
             <td class="num">${fmt(p?.totalLevel)}${r.last?.stopAtTotalLevel ? `<div class="sub">stop at ${fmt(r.last.stopAtTotalLevel)}</div>` : ''}</td>
             <td class="num">${r.ticksPerSec == null ? '–' : r.ticksPerSec.toFixed(1)}</td>
             <td><div class="procs">${proc('engine', r.procs.engine)}${proc('gateway', r.procs.gateway)}${proc(r.mode === 'headless' ? 'client (lite)' : 'client (chrome)', r.procs.client)}${proc('script', r.procs.script)}</div></td>
@@ -188,7 +174,7 @@ function renderDetail() {
     const ports = `web ${r.ports.web} · management ${r.ports.management} · game ${r.ports.game} · gateway ${r.ports.gateway}`;
     $('#dInfo').textContent = `${ports}${r.script ? ' · script: ' + r.script : ''}`;
     const names = ['manager', 'engine', 'gateway', 'lite', ...(r.script ? ['script'] : [])];
-    $('#dTabs').innerHTML = names.map(n => `<button class="${n === logName ? 'on' : ''}" data-log="${n}">${n}</button>`).join('');
+    $('#dTabs').innerHTML = names.map(n => `<button class="btn small ${n === logName ? 'on' : ''}" data-log="${n}">${n}</button>`).join('');
 }
 
 async function refreshLog() {
