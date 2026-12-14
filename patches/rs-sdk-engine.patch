@@ -1,8 +1,8 @@
 From 4717f3f8186be91360f4814105f3d127a8bc444f Mon Sep 17 00:00:00 2001
 From: Jake Wilson <jake@jakewilson.org>
 Date: Mon, 14 Dec 2026 15:58:02 -0500
-Subject: [PATCH] Engine support for rs-speedrun: pause, run status, stop at
- total level
+Subject: [PATCH 1/2] Engine support for rs-speedrun: pause, run status, stop
+ at total level
 
 - World.paused: the cycle skips all game logic and keeps currentTick
   still, sending one run-energy packet a second so clients don't time
@@ -268,6 +268,57 @@ index 14eaa00..cfd583d 100644
              return;
          }
  
+-- 
+2.50.1 (Apple Git-155)
+
+
+From 6d0c6b1bffedc313976d180264d21207d68e0c4f Mon Sep 17 00:00:00 2001
+From: Jake Wilson <jake@jakewilson.org>
+Date: Mon, 14 Dec 2026 16:09:26 -0500
+Subject: [PATCH 2/2] rs-speedrun: per-skill stats in /run/status
+
+Each player now carries stats: name, base level, current (boosted or
+drained) level and XP for every enabled skill, plus xpFor99 at the top
+level, for the rs-speedrun watch panel.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ server/engine/src/web/index.ts | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/server/engine/src/web/index.ts b/server/engine/src/web/index.ts
+index bd5a4d2..c4b020b 100644
+--- a/server/engine/src/web/index.ts
++++ b/server/engine/src/web/index.ts
+@@ -3,7 +3,8 @@ import { register } from 'prom-client';
+ import Environment from '#/util/Environment.js';
+ import World from '#/engine/World.js';
+ import { isClientConnected } from '#/engine/entity/NetworkPlayer.js';
+-import { MAX_TOTAL_LEVEL, totalLevel } from '#/engine/entity/PlayerStat.js';
++import { MAX_TOTAL_LEVEL, PlayerStatEnabled, PlayerStatNameMap, totalLevel } from '#/engine/entity/PlayerStat.js';
++import { getExpByLevel } from '#/engine/entity/Player.js';
+ import { toSafeName } from '#/util/JString.js';
+ import { handleClientPage, handleCacheEndpoints } from './pages/client.js';
+ import { handleHiscoresPage, handleHiscoresPlayerPage, handleHiscoresOutfitPage, handleHiscoresBankPage, handleHiscoresRunitePage } from './pages/hiscores.js';
+@@ -365,6 +366,10 @@ function getRunStatus() {
+             username: player.username,
+             playtimeTicks: player.playtime,
+             totalLevel: totalLevel(player.baseLevels),
++            // per skill: base level, current (boosted or drained) level and XP (stored in tenths)
++            stats: PlayerStatEnabled.flatMap((enabled, stat) =>
++                enabled ? [{ name: (PlayerStatNameMap.get(stat) ?? String(stat)).toLowerCase(), level: player.baseLevels[stat], current: player.levels[stat], xp: Math.floor(player.stats[stat] / 10) }] : []
++            ),
+             combatLevel: player.combatLevel,
+             x: player.x,
+             z: player.z,
+@@ -377,6 +382,7 @@ function getRunStatus() {
+         paused: World.paused,
+         tickRate: World.tickRate,
+         maxTotalLevel: MAX_TOTAL_LEVEL,
++        xpFor99: getExpByLevel(99) / 10,
+         stopAtTotalLevel: World.stopAtTotalLevel,
+         finished: World.finished,
+         players
 -- 
 2.50.1 (Apple Git-155)
 
