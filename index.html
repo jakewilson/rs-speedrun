@@ -57,7 +57,7 @@ pre { margin: 0; max-height: 420px; overflow: auto; background: #050505; border:
         <label>Stop if idle (ticks)<input name="idleStopTicks" placeholder="1000" autocomplete="off" title="Stop the run when the player goes this many ticks without an action or XP. 0 for never."></label>
         <label>Start from<select name="checkpoint" title="A checkpoint loads that save into the new account and copies its step state. Runs from a checkpoint stop when their script exits and stay off the hiscores."><option value="">New account</option></select></label>
         <label>Stop after (ticks)<input name="stopAfterTicks" placeholder="never" autocomplete="off" title="Stop the run at this world tick. Empty for never."></label>
-        <label>Script (optional, runs in the rs-sdk folder once in game)<input name="script" placeholder="bun bots/maxkit/supervisor.ts" autocomplete="off"></label>
+        <label>Script (optional, runs in the rs-sdk folder once in game)<input name="script" placeholder="empty: no script" autocomplete="off"></label>
         <button class="btn red" type="submit">Start run</button>
         <div id="formError"></div>
     </form>
@@ -232,6 +232,7 @@ $('#newRun').addEventListener('submit', async e => {
     const res = await fetch('/api/runs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const out = await res.json();
     if (!res.ok) { $('#formError').textContent = out.error; return; }
+    localStorage.setItem('rs-speedrun.script', body.script ?? '');
     e.target.name.value = '';
     selected = out.id;
     refresh();
@@ -248,6 +249,10 @@ async function refreshCheckpoints() {
         if (cps.some(c => c.ref === keep)) sel.value = keep;
     } catch { /* manager restarting */ }
 }
+
+// the last script started, else maxkit's run script (whole plan on a new account,
+// one step from a checkpoint)
+$('input[name=script]').value = localStorage.getItem('rs-speedrun.script') ?? '/Users/jakewilson/business/rs-sdk/.claude/worktrees/mine99/bots/maxkit/speedrun.sh';
 
 refresh();
 refreshCheckpoints();
