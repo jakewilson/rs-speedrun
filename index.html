@@ -11,10 +11,6 @@ main { max-width: 1180px; margin: 0 auto; padding: 24px 16px 40px; display: flex
 .header .title { font-size: 22px; font-weight: bold; letter-spacing: .02em; }
 .header .title span { color: var(--yellow); }
 .header nav { margin-left: auto; font-weight: bold; }
-form { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: end; justify-content: center; }
-input[name=name] { width: 120px; } input[name=tickRate] { width: 90px; } input[name=stopAtTotalLevel] { width: 100px; } input[name=idleStopTicks] { width: 100px; } input[name=stopAfterTicks] { width: 100px; } select[name=checkpoint] { max-width: 260px; } input[name=script] { width: 330px; }
-#formError { color: var(--red); flex-basis: 100%; text-align: center; font-weight: bold; }
-#formError:empty { display: none; }
 .tablewrap { overflow-x: auto; }
 #runs { width: 100%; }
 #runs th { padding: 4px 8px 6px; border-bottom: 2px solid var(--brown); }
@@ -45,22 +41,6 @@ pre { margin: 0; max-height: 420px; overflow: auto; background: #050505; border:
 <div class="box header">
     <div class="title">RS <span>Speedrun</span></div>
     <nav><a href="/hiscores">Hiscores</a></nav>
-</div>
-
-<div class="box">
-    <h2>Start a new run</h2>
-    <form id="newRun">
-        <label>Account name<input name="name" required maxlength="12" pattern="[a-z0-9_]{1,12}" placeholder="maxrun7" autocomplete="off"></label>
-        <label>Client<select name="mode"><option value="headless">Headless</option><option value="browser">Browser</option></select></label>
-        <label>Tick ms<input name="tickRate" type="number" min="20" step="10" placeholder="from .env"></label>
-        <label>Stop at total<input name="stopAtTotalLevel" placeholder="1881 (max)" autocomplete="off"></label>
-        <label>Stop if idle (ticks)<input name="idleStopTicks" placeholder="1000" autocomplete="off" title="Stop the run when the player goes this many ticks without an action or XP. 0 for never."></label>
-        <label>Start from<select name="checkpoint" title="A checkpoint loads that save into the new account and copies its step state. Runs from a checkpoint stop when their script exits and stay off the hiscores."><option value="">New account</option></select></label>
-        <label>Stop after (ticks)<input name="stopAfterTicks" placeholder="never" autocomplete="off" title="Stop the run at this world tick. Empty for never."></label>
-        <label>Script (optional, runs in the rs-sdk folder once in game)<input name="script" placeholder="empty: no script" autocomplete="off"></label>
-        <button class="btn red" type="submit">Start run</button>
-        <div id="formError"></div>
-    </form>
 </div>
 
 <div class="box">
@@ -154,7 +134,7 @@ function buttons(r) {
 function render() {
     const rows = $('#rows');
     if (runs.length === 0) {
-        rows.innerHTML = `<tr><td colspan="10" class="empty">No runs yet. Start one above.</td></tr>`;
+        rows.innerHTML = `<tr><td colspan="10" class="empty">No runs yet.</td></tr>`;
         return;
     }
     rows.innerHTML = runs.map(r => {
@@ -232,22 +212,6 @@ $('#dTabs').addEventListener('click', e => {
     refreshLog();
 });
 
-$('#newRun').addEventListener('submit', async e => {
-    e.preventDefault();
-    const f = new FormData(e.target);
-    const body = { name: f.get('name'), mode: f.get('mode'), script: f.get('script'), stopAtTotalLevel: f.get('stopAtTotalLevel'), idleStopTicks: f.get('idleStopTicks'), stopAfterTicks: f.get('stopAfterTicks') };
-    if (f.get('checkpoint')) body.checkpoint = f.get('checkpoint');
-    if (f.get('tickRate')) body.tickRate = Number(f.get('tickRate'));
-    $('#formError').textContent = '';
-    const res = await fetch('/api/runs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    const out = await res.json();
-    if (!res.ok) { $('#formError').textContent = out.error; return; }
-    localStorage.setItem('rs-speedrun.script', body.script ?? '');
-    e.target.name.value = '';
-    selected = out.id;
-    refresh();
-});
-
 // replay batches (bun replay.ts or POST /api/batches); the page only lists and cancels them
 async function refreshBatches() {
     try {
@@ -269,28 +233,10 @@ $('#batchRows').addEventListener('click', async e => {
     refreshBatches();
 });
 
-// checkpoints change only when a run makes one, so a slow poll is enough
-async function refreshCheckpoints() {
-    try {
-        const cps = await (await fetch('/api/checkpoints')).json();
-        const sel = $('select[name=checkpoint]');
-        const keep = sel.value;
-        sel.innerHTML = '<option value="">New account</option>' + cps.map(c =>
-            `<option value="${esc(c.ref)}">${esc(c.ref)} (total ${fmt(c.totalLevel)}, ${fmt(c.playtimeTicks)} ticks)</option>`).join('');
-        if (cps.some(c => c.ref === keep)) sel.value = keep;
-    } catch { /* manager restarting */ }
-}
-
-// the last script started, else maxkit's run script (whole plan on a new account,
-// one step from a checkpoint)
-$('input[name=script]').value = localStorage.getItem('rs-speedrun.script') ?? '/Users/jakewilson/business/rs-sdk/.claude/worktrees/mine99/bots/maxkit/speedrun.sh';
-
 refresh();
-refreshCheckpoints();
 refreshBatches();
 setInterval(refresh, 1000);
 setInterval(refreshBatches, 3000);
-setInterval(refreshCheckpoints, 10000);
 setInterval(refreshLog, 2000);
 </script>
 </body>
