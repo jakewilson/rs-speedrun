@@ -42,6 +42,14 @@ Each run has a stop target, by default 1,881 (99 in all 19 stats). At the end of
 
 The ticks in `finished.json` are the tick the level was reached. Shutting down takes a few more ticks, and those aren't counted.
 
+## Stopping when idle
+
+A run also stops if the player goes 1,000 ticks without doing anything. The engine counts a tick as active when it handles one of the player's action packets (walking, clicking an npc, loc, object or item, an interface button, a dialog, chat) or the player gains XP, so a bot that clicks a rock once and mines for a while stays active. The headless client's keepalive doesn't count, and neither does anything a watching browser sends. The count starts when the player logs in and stands still while the run is paused.
+
+When it runs out, the engine writes `finished.json` with `"reason": "idle"` and `idleTicks`, saves the player and shuts down, the same way as the stop at max. The run list shows the run as "stopped idle" with a note saying the player was logged out for idling. A watch page that is open puts "Logged out for idling too long" over the login screen the client falls back to. On the hiscores it ranks like any unfinished run, by total level, and never counts as maxed or as hitting its target.
+
+Set another number in the "Stop if idle (ticks)" field, or 0 to never stop. Runs started before this have no idle stop.
+
 ## Hiscores
 
 `http://localhost:7790/hiscores` lists every run with its account, total level, player ticks and world tick, live for running runs. Maxed runs come first, fewest player ticks wins. The rest rank by total level, then ticks. Results are kept in `runs/hiscores.json` when a run ends, so removing a run doesn't remove its hiscore.
@@ -79,6 +87,7 @@ All in `patches/rs-sdk-engine.patch`:
 
 - `World.paused` and the paused cycle in `server/engine/src/engine/World.ts`.
 - `STOP_AT_TOTAL_LEVEL` (`max` or a number; unset means off, so the shared server never stops itself) and `World.checkStopAtTotalLevel`, which runs at the end of every tick.
-- `GET /run/status` (tick, pause, players, stop target, finish result), `POST /run/pause` and `POST /run/resume` on the management port (`server/engine/src/web/index.ts`).
+- `IDLE_STOP_TICKS` (unset or 0 means off), `Player.lastActiveTick` (set by user-event packets in `NetworkPlayer.read` and by `Player.addXp`) and `World.checkIdleStop`, which runs after the total level check.
+- `GET /run/status` (tick, pause, players, stop target, idle limit, finish result), `POST /run/pause` and `POST /run/resume` on the management port (`server/engine/src/web/index.ts`).
 - The engine's `/gateway` proxy honours `AGENT_PORT` instead of always using 7780 (`server/engine/src/web/websocket.ts`).
 - `BROWSER_VIEW_ONLY`: browser sockets (the ones that send an `Origin` header) become view-only clients (`NetworkPlayer.attachViewer`, `Player.writeClientState`, the view-only branch at the top of `World.processLogins`), and `/gateway` refuses connections. Each viewer has its own rsbuf build (`rsbuf.ViewBuild`) and loaded-zone set, so `updatePlayers`, `updateNpcs` and `updateZones` encode per socket. `/run/status` reports each player's `viewers`.

@@ -1,7 +1,7 @@
 From 4717f3f8186be91360f4814105f3d127a8bc444f Mon Sep 17 00:00:00 2001
 From: Jake Wilson <jake@jakewilson.org>
 Date: Mon, 14 Dec 2026 15:58:02 -0500
-Subject: [PATCH 1/4] Engine support for rs-speedrun: pause, run status, stop
+Subject: [PATCH 1/5] Engine support for rs-speedrun: pause, run status, stop
  at total level
 
 - World.paused: the cycle skips all game logic and keeps currentTick
@@ -275,7 +275,7 @@ index 14eaa00..cfd583d 100644
 From 6d0c6b1bffedc313976d180264d21207d68e0c4f Mon Sep 17 00:00:00 2001
 From: Jake Wilson <jake@jakewilson.org>
 Date: Mon, 14 Dec 2026 16:09:26 -0500
-Subject: [PATCH 2/4] rs-speedrun: per-skill stats in /run/status
+Subject: [PATCH 2/5] rs-speedrun: per-skill stats in /run/status
 
 Each player now carries stats: name, base level, current (boosted or
 drained) level and XP for every enabled skill, plus xpFor99 at the top
@@ -326,7 +326,7 @@ index bd5a4d2..c4b020b 100644
 From 580e9b6b294067ef842ae8053d91df5dd040a77b Mon Sep 17 00:00:00 2001
 From: Jake Wilson <jake@jakewilson.org>
 Date: Mon, 14 Dec 2026 16:39:54 -0500
-Subject: [PATCH 3/4] rs-speedrun: view-only browser clients
+Subject: [PATCH 3/5] rs-speedrun: view-only browser clients
  (BROWSER_VIEW_ONLY)
 
 With BROWSER_VIEW_ONLY=true a browser login for a player already in the
@@ -674,7 +674,7 @@ index cfd583d..c596c30 100644
 From fbfaca2c836d883112821003c858f483ed23d8b3 Mon Sep 17 00:00:00 2001
 From: Jake Wilson <jake@jakewilson.org>
 Date: Mon, 14 Dec 2026 17:18:18 -0500
-Subject: [PATCH 4/4] rs-speedrun: viewers get their own player, npc and zone
+Subject: [PATCH 4/5] rs-speedrun: viewers get their own player, npc and zone
  tracking
 
 Attaching a view-only browser used to restart player, npc and zone
@@ -1125,6 +1125,171 @@ index 94f7902..9edda50 100644
          });
      }
      return {
+-- 
+2.50.1 (Apple Git-155)
+
+
+From 1b7a900b279597d0d5468fc9bf5d3e20fa9c179d Mon Sep 17 00:00:00 2001
+From: Jake Wilson <jake@jakewilson.org>
+Date: Mon, 14 Dec 2026 22:51:53 -0500
+Subject: [PATCH 5/5] rs-speedrun: stop the server when the player idles
+ (IDLE_STOP_TICKS)
+
+With IDLE_STOP_TICKS set, the engine ends the run once a logged-in player
+has gone that many ticks without a handled user-event packet (walk, op,
+button, dialog, chat) or an XP gain. It writes finished.json with
+reason "idle" and idleTicks, saves and shuts down like the total level
+stop, which now writes reason "total". Unset or 0 leaves it off, so the
+shared server never stops itself. /run/status reports idleStopTicks.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ server/engine/src/engine/World.ts             | 48 ++++++++++++++++---
+ .../engine/src/engine/entity/NetworkPlayer.ts |  1 +
+ server/engine/src/engine/entity/Player.ts     |  3 ++
+ server/engine/src/util/Environment.ts         |  4 ++
+ server/engine/src/web/index.ts                |  1 +
+ 5 files changed, 50 insertions(+), 7 deletions(-)
+
+diff --git a/server/engine/src/engine/World.ts b/server/engine/src/engine/World.ts
+index fd6e07f..b972500 100644
+--- a/server/engine/src/engine/World.ts
++++ b/server/engine/src/engine/World.ts
+@@ -200,7 +200,10 @@ class World {
+     // rs-speedrun: total level that ends the run (0 = never), and the result once reached
+     readonly stopAtTotalLevel: number =
+         Environment.STOP_AT_TOTAL_LEVEL.toLowerCase() === 'max' ? MAX_TOTAL_LEVEL : Math.max(0, parseInt(Environment.STOP_AT_TOTAL_LEVEL || '0', 10) || 0);
+-    finished: { username: string; tick: number; playtimeTicks: number; totalLevel: number; at: number } | null = null;
++    // rs-speedrun: ticks without player input or XP that end the run (0 = never)
++    readonly idleStopTicks: number = Environment.IDLE_STOP_TICKS;
++    // reason: 'total' when the player reached stopAtTotalLevel, 'idle' when idleStopTicks ran out
++    finished: { username: string; tick: number; playtimeTicks: number; totalLevel: number; at: number; reason: 'total' | 'idle'; idleTicks?: number } | null = null;
+     pmCount: number = 1; // can't be 0 as clients will ignore the pm, their array is filled with 0 as default
+ 
+     vars: Int32Array = new Int32Array(); // var shared
+@@ -602,6 +605,7 @@ class World {
+             }
+ 
+             this.checkStopAtTotalLevel();
++            this.checkIdleStop();
+ 
+             this.currentTick++;
+             this.nextTick += this.tickRate;
+@@ -650,18 +654,48 @@ class World {
+                 continue;
+             }
+ 
+-            this.finished = { username: player.username, tick: this.currentTick, playtimeTicks: player.playtime, totalLevel: total, at: Date.now() };
+-            try {
+-                fs.writeFileSync('finished.json', JSON.stringify(this.finished, null, 2));
+-            } catch (err) {
+-                console.error(err);
+-            }
++            this.finished = { username: player.username, tick: this.currentTick, playtimeTicks: player.playtime, totalLevel: total, at: Date.now(), reason: 'total' };
++            this.writeFinished();
+             printInfo(`${player.username} reached total level ${total} at tick ${this.currentTick} (${player.playtime} player ticks); shutting down`);
+             this.rebootTimer(0);
+             return;
+         }
+     }
+ 
++    // rs-speedrun: end the run when a player has gone idleStopTicks ticks without
++    // acting or gaining XP. The count starts at the first check after login and
++    // stands still while paused, because currentTick does.
++    private checkIdleStop(): void {
++        if (this.idleStopTicks <= 0 || this.finished) {
++            return;
++        }
++
++        for (const player of this.playerLoop.all()) {
++            if (player.lastActiveTick < 0) {
++                player.lastActiveTick = this.currentTick;
++                continue;
++            }
++            const idle: number = this.currentTick - player.lastActiveTick;
++            if (idle < this.idleStopTicks) {
++                continue;
++            }
++
++            this.finished = { username: player.username, tick: this.currentTick, playtimeTicks: player.playtime, totalLevel: totalLevel(player.baseLevels), at: Date.now(), reason: 'idle', idleTicks: idle };
++            this.writeFinished();
++            printInfo(`${player.username} idle for ${idle} ticks at tick ${this.currentTick} (${player.playtime} player ticks); shutting down`);
++            this.rebootTimer(0);
++            return;
++        }
++    }
++
++    private writeFinished(): void {
++        try {
++            fs.writeFileSync('finished.json', JSON.stringify(this.finished, null, 2));
++        } catch (err) {
++            console.error(err);
++        }
++    }
++
+     // rs-speedrun: a tick that does nothing but keep clients connected.
+     // Client input stays queued on the socket and is processed after resume.
+     private pausedCycle(): void {
+diff --git a/server/engine/src/engine/entity/NetworkPlayer.ts b/server/engine/src/engine/entity/NetworkPlayer.ts
+index f685a78..b774820 100644
+--- a/server/engine/src/engine/entity/NetworkPlayer.ts
++++ b/server/engine/src/engine/entity/NetworkPlayer.ts
+@@ -157,6 +157,7 @@ export class NetworkPlayer extends Player {
+                 // todo: move out of model
+                 if (success && message.category === ClientGameProtCategory.USER_EVENT) {
+                     this.userLimit++;
++                    this.lastActiveTick = World.currentTick;
+                 } else if (message.category === ClientGameProtCategory.RESTRICTED_EVENT) {
+                     this.restrictedLimit++;
+                 } else {
+diff --git a/server/engine/src/engine/entity/Player.ts b/server/engine/src/engine/entity/Player.ts
+index 217ed24..f42c3c9 100644
+--- a/server/engine/src/engine/entity/Player.ts
++++ b/server/engine/src/engine/entity/Player.ts
+@@ -408,6 +408,8 @@ export default class Player extends PathingEntity {
+ 
+     lastResponse: number = -1;
+     lastConnected: number = -1;
++    // rs-speedrun: last tick the player acted or gained XP (-1 until the first idle check)
++    lastActiveTick: number = -1;
+ 
+     logMessage: string | null = null;
+ 
+@@ -2007,6 +2009,7 @@ export default class Player extends PathingEntity {
+ 
+         const multi = allowMulti ? Environment.node.xpRate : 1;
+         this.stats[stat] += xp * multi;
++        this.lastActiveTick = World.currentTick;
+ 
+         // cap to 200m, this is represented as "2 billion" because we use 32-bit signed integers and divide by 10 to give us a decimal point
+         if (this.stats[stat] > 2_000_000_000) {
+diff --git a/server/engine/src/util/Environment.ts b/server/engine/src/util/Environment.ts
+index b9413ec..803283e 100644
+--- a/server/engine/src/util/Environment.ts
++++ b/server/engine/src/util/Environment.ts
+@@ -63,6 +63,10 @@ export default {
+     // rs-speedrun: shut the server down at the end of the tick a player reaches this
+     // total level. 'max' means 99 in every stat; unset or 0 turns the check off.
+     STOP_AT_TOTAL_LEVEL: process.env.STOP_AT_TOTAL_LEVEL ?? '',
++    // rs-speedrun: shut the server down when a logged-in player has gone this many
++    // ticks without acting (an op, walk, button, dialog or chat packet) or gaining
++    // XP. Unset or 0 turns the check off.
++    IDLE_STOP_TICKS: Math.max(0, tryParseInt(process.env.IDLE_STOP_TICKS, 0)),
+     // rs-speedrun: browsers only watch. A browser login attaches to the player as a
+     // view-only second client and the headless client keeps playing; /gateway refuses
+     // browsers so the page can't take the bot's gateway session.
+diff --git a/server/engine/src/web/index.ts b/server/engine/src/web/index.ts
+index 9edda50..99cc9a7 100644
+--- a/server/engine/src/web/index.ts
++++ b/server/engine/src/web/index.ts
+@@ -386,6 +386,7 @@ function getRunStatus() {
+         maxTotalLevel: MAX_TOTAL_LEVEL,
+         xpFor99: getExpByLevel(99) / 10,
+         stopAtTotalLevel: World.stopAtTotalLevel,
++        idleStopTicks: World.idleStopTicks,
+         finished: World.finished,
+         players
+     };
 -- 
 2.50.1 (Apple Git-155)
 

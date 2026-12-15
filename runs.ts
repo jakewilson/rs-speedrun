@@ -57,17 +57,27 @@ export interface EngineStatus {
     maxTotalLevel?: number;
     xpFor99?: number;
     stopAtTotalLevel?: number;
+    idleStopTicks?: number;
     finished?: Finished | null;
     players: PlayerStatus[];
 }
 
-// written by the engine (engine/finished.json) on the tick the player reaches the target total
+// written by the engine (engine/finished.json) on the tick the player reaches the target
+// total, or has been idle for the run's idle limit
 export interface Finished {
     username: string;
     tick: number;
     playtimeTicks: number;
     totalLevel: number;
     at: number;
+    reason?: 'total' | 'idle'; // engines from before the idle stop leave it out: 'total'
+    idleTicks?: number;
+}
+
+export const DEFAULT_IDLE_STOP_TICKS = 1000;
+
+function stoppedIdle(f: Finished | null | undefined) {
+    return f?.reason === 'idle';
 }
 
 export interface Run {
@@ -89,6 +99,9 @@ export interface Run {
     liteRestarts: number;
     last?: EngineStatus;
     stopAtTotalLevel: string; // 'max', a number, or '0' for never
+    // the engine stops the run after this many ticks without player input or XP (0 = never);
+    // runs started before the idle stop don't have it
+    idleStopTicks?: number;
     finished?: Finished;
     // The engine runs with BROWSER_VIEW_ONLY: the headless client always plays and the
     // browser only watches, so switching never moves the session. Runs started before
@@ -426,6 +439,7 @@ export interface CreateOptions {
     tickRate?: number;
     script?: string;
     stopAtTotalLevel?: string;
+    idleStopTicks?: string | number;
 }
 
 export async function createRun(opts: CreateOptions): Promise<Run> {
@@ -440,6 +454,11 @@ export async function createRun(opts: CreateOptions): Promise<Run> {
     if (stopAt === '' ) stopAt = 'max';
     if (stopAt === 'off' || stopAt === 'never') stopAt = '0';
     if (stopAt !== 'max' && !/^\d{1,5}$/.test(stopAt)) throw new Error('stop at total: a number, "max", or 0 for never');
+    let idleText = String(opts.idleStopTicks ?? '').trim().toLowerCase().replace(/,/g, '');
+    if (idleText === '') idleText = String(DEFAULT_IDLE_STOP_TICKS);
+    if (idleText === 'off' || idleText === 'never') idleText = '0';
+    if (!/^\d{1,7}$/.test(idleText)) throw new Error('stop if idle: a number of ticks, or 0 for never');
+    const idleStopTicks = Number(idleText);
     const ports = await allocatePorts();
     const password = Array.from(crypto.getRandomValues(new Uint8Array(12)), b => 'abcdefghijkmnpqrstuvwxyz23456789'[b % 32]).join('');
 
@@ -456,6 +475,7 @@ export async function createRun(opts: CreateOptions): Promise<Run> {
         pids: {},
         liteRestarts: 0,
         stopAtTotalLevel: stopAt,
+        idleStopTicks,
         viewOnlyBrowser: true
     };
     runs.set(id, run);
@@ -506,6 +526,7 @@ async function boot(run: Run, engineEnv: Record<string, string>) {
         BUILD_LIVE_RELOAD: 'false',
         HISCORES_WEB_PORT: String(ports.web + 4),
         STOP_AT_TOTAL_LEVEL: run.stopAtTotalLevel ?? 'max',
+        IDLE_STOP_TICKS: String(run.idleStopTicks ?? 0),
         ...(run.viewOnlyBrowser ? { BROWSER_VIEW_ONLY: 'true' } : {})
     }));
     save(run);
@@ -644,8 +665,13 @@ async function watch(run: Run) {
     if (!alive(run.pids.engine)) {
         const finished = readFinished(run);
         if (finished) {
-            // the engine shut itself down at the target total: stop the rest and keep the result
-            logLine(run.id, `${finished.username} reached total level ${finished.totalLevel} at world tick ${finished.tick}, ${finished.playtimeTicks} player ticks`);
+            // the engine shut itself down (target total or idle): stop the rest and keep the result
+            logLine(
+                run.id,
+                stoppedIdle(finished)
+                    ? `${finished.username} idle for ${finished.idleTicks ?? run.idleStopTicks} ticks; engine stopped at world tick ${finished.tick}, ${finished.playtimeTicks} player ticks, total level ${finished.totalLevel}`
+                    : `${finished.username} reached total level ${finished.totalLevel} at world tick ${finished.tick}, ${finished.playtimeTicks} player ticks`
+            );
             void stopRun(run.id);
             return;
         }
@@ -792,6 +818,7 @@ export interface HiscoreEntry {
     worldTick: number;
     maxed: boolean; // reached 99 in every stat
     reachedTarget: boolean; // the engine stopped the run at its target total
+    idle?: boolean; // the engine stopped the run because the player was idle
     maxTotalLevel: number;
     target: number | null;
     finishedAt: number | null;
@@ -820,8 +847,9 @@ function entryOf(run: Run): HiscoreEntry | null {
         totalLevel: p.totalLevel,
         playtimeTicks: p.playtimeTicks,
         worldTick: run.last!.tick,
-        maxed: !!run.finished && p.totalLevel >= (run.last?.maxTotalLevel ?? 1881),
-        reachedTarget: !!run.finished,
+        maxed: !!run.finished && !stoppedIdle(run.finished) && p.totalLevel >= (run.last?.maxTotalLevel ?? 1881),
+        reachedTarget: !!run.finished && !stoppedIdle(run.finished),
+        idle: stoppedIdle(run.finished),
         maxTotalLevel: run.last?.maxTotalLevel ?? 1881,
         target: run.last?.stopAtTotalLevel ?? (run.stopAtTotalLevel === 'max' ? (run.last?.maxTotalLevel ?? 1881) : Number(run.stopAtTotalLevel) || null),
         finishedAt: run.finished?.at ?? null,

@@ -63,6 +63,8 @@ async function refresh() {
             ? '<span class="st-finished">Maxed</span>'
             : e.reachedTarget
               ? `<span class="st-stopped">Hit ${fmt(e.target)}</span>`
+              : e.idle
+              ? '<span class="st-stopped">Stopped idle</span>'
               : `<span class="st-${e.state}">${e.state === 'removed' ? 'Ended' : e.state.charAt(0).toUpperCase() + e.state.slice(1)}</span>`;
         const info = `World tick ${fmt(e.worldTick)} · ${e.tickRate} ms ticks · started ${when(e.createdAt)}`;
         return `<tr class="${e.maxed ? 'maxed' : ''}" title="${esc(info)}">
