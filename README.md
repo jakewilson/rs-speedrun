@@ -97,6 +97,27 @@ What a checkpoint doesn't carry is world state: shop stock and prices, ground it
 
 "Stop after (ticks)" stops any run at that world tick, which on a checkpoint run counts from the restore. The manager checks once a second, so a run can go up to about 50 ticks past the limit at 20 ms ticks.
 
+## Replay batches
+
+A batch starts one checkpoint N times for each script variant and reports how long the replays took, so two versions of a step script can be compared on the same starting point.
+
+```sh
+bun replay.ts maxrun12/rc_earth -n 5                       # maxkit's speedrun.sh, 5 replays
+bun replay.ts maxrun12/rc_earth -n 5 \
+    --variant old=<kit A>/speedrun.sh --variant new=<kit B>/speedrun.sh
+bun replay.ts --show <batch id>        # bun replay.ts --cancel <batch id>
+```
+
+Options: `--parallel` (replays at once, default 2), `--limit` (stop each replay at this world tick and count it as failed), `--idle` (the idle stop, default 1,000 ticks), `--no-wait`, `--json`. The same is `POST /api/batches` with `{ checkpoint, script | variants: [{ label, script }], n, parallel, stopAfterTicks, idleStopTicks }`; `GET /api/batches[/<id>]` and `POST /api/batches/<id>/cancel`. The runs page lists batches under "Replay batches".
+
+Replays are queued in turns (a1, b1, a2, b2, ...) so the variants share the machine's load. Each is an ordinary checkpoint run named `r<batch><variant><n>`. When it stops, the batch keeps its manager and script logs, its `bots/<run>/run` folder and its result in `batches/<id>/<run>/`, then removes the run. `batch.json` holds all of it, so restarting the manager doesn't lose a batch.
+
+A replay's result is what its script wrote to `$RESULT_FILE` (JSON), when it wrote one. Its `ok` and `ticks` decide the replay's; without them a replay is ok if the script exited 0, and its ticks are the player ticks from the restore to the stop. maxkit's `speedrun.sh` writes `stepresult.ts`'s output: the step's run ticks from its first start to its last end (retries included), attempts, stalls and the end levels.
+
+The summary gives each variant's ok count and the median, mean, min, max and standard deviation of the ok replays' ticks, and every variant's median against the first. Short steps are noisy: identical code replayed the coins step in 55 to 103 ticks, a 39% gap between two medians of 3. Use more replays than you think, and longer steps where the noise averages out.
+
+A copy of maxkit used as a variant has to sit two folders below an rs-sdk checkout (`bots/<copy>/`) so its `../../sdk` imports resolve; `speedrun.sh` and the supervisor run every script from their own folder.
+
 ## Stop and remove
 
 Stop shuts the engine down the normal way (it saves the player) and kills the rest. The row stays with its final ticks. Remove deletes `runs/<name>/` and the `<rs-sdk>/bots/<name>/bot.env` the manager wrote. Anything else a script saved in that folder stays.

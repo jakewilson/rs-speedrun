@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { type CreateOptions, APP_PORT, RS_SDK, createCheckpoint, createRun, listCheckpoints, liveStatus, watchInfo, listHiscores, listRuns, loadRuns, pauseRun, readLog, removeRun, resumeRun, startWatchdog, stopRun, switchToBrowser, switchToHeadless } from './runs';
+import { type CreateBatchOptions, cancelBatch, createBatch, getBatch, listBatches, loadBatches, startBatchScheduler } from './batches';
 
 const PORT = APP_PORT;
 
@@ -30,6 +31,8 @@ if (missing.length > 0) {
 
 loadRuns();
 startWatchdog();
+loadBatches();
+startBatchScheduler();
 
 const actions: Record<string, (id: string) => Promise<unknown>> = {
     pause: pauseRun,
@@ -99,6 +102,33 @@ Bun.serve({
             }
         },
         '/api/checkpoints': () => Response.json(listCheckpoints()),
+        // replay batches: { checkpoint, script | variants: [{ label, script }], n, parallel, stopAfterTicks, idleStopTicks }
+        '/api/batches': {
+            GET: () => Response.json(listBatches()),
+            POST: async req => {
+                try {
+                    return Response.json(createBatch((await req.json()) as CreateBatchOptions));
+                } catch (err) {
+                    return fail(err);
+                }
+            }
+        },
+        '/api/batches/:id': req => {
+            try {
+                return Response.json(getBatch(req.params.id));
+            } catch (err) {
+                return fail(err, 404);
+            }
+        },
+        '/api/batches/:id/cancel': {
+            POST: req => {
+                try {
+                    return Response.json(cancelBatch(req.params.id));
+                } catch (err) {
+                    return fail(err, 404);
+                }
+            }
+        },
         '/api/runs/:id/log/:name': req => {
             try {
                 return new Response(readLog(req.params.id, req.params.name), { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });

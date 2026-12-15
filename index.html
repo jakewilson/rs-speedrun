@@ -76,6 +76,16 @@ pre { margin: 0; max-height: 420px; overflow: auto; background: #050505; border:
     </div>
 </div>
 
+<div class="box" id="batchBox" hidden>
+    <h2>Replay batches</h2>
+    <div class="tablewrap">
+    <table>
+        <thead><tr><th>Batch</th><th>Checkpoint</th><th>State</th><th class="num">Done</th><th>Variants (median ticks, ok/n)</th><th></th></tr></thead>
+        <tbody id="batchRows"></tbody>
+    </table>
+    </div>
+</div>
+
 <section class="box" id="detail" hidden>
     <div class="head">
         <span class="name yellow" id="dName"></span>
@@ -238,6 +248,27 @@ $('#newRun').addEventListener('submit', async e => {
     refresh();
 });
 
+// replay batches (bun replay.ts or POST /api/batches); the page only lists and cancels them
+async function refreshBatches() {
+    try {
+        const list = await (await fetch('/api/batches')).json();
+        $('#batchBox').hidden = list.length === 0;
+        $('#batchRows').innerHTML = list.slice(0, 15).map(b => {
+            const done = b.replays.filter(r => !['queued', 'running'].includes(r.state)).length;
+            const vs = b.summary.map(v => `${esc(v.label)}: ${fmt(v.median)} (${v.ok}/${v.replays})${v.vsFirst ? ` <span class="sub">${v.vsFirst.pct > 0 ? '+' : ''}${v.vsFirst.pct}%</span>` : ''}`).join(' · ');
+            const cancel = b.state === 'running' ? `<button class="btn small red" data-batch="${esc(b.id)}">Cancel</button>` : '';
+            return `<tr><td class="name">${esc(b.id)}</td><td>${esc(b.checkpoint)}</td><td>${esc(b.state)}</td><td class="num">${done}/${b.replays.length}</td><td>${vs}</td><td>${cancel}</td></tr>`;
+        }).join('');
+    } catch { /* manager restarting */ }
+}
+$('#batchRows').addEventListener('click', async e => {
+    const btn = e.target.closest('button[data-batch]');
+    if (!btn) return;
+    btn.disabled = true;
+    await fetch(`/api/batches/${btn.dataset.batch}/cancel`, { method: 'POST' });
+    refreshBatches();
+});
+
 // checkpoints change only when a run makes one, so a slow poll is enough
 async function refreshCheckpoints() {
     try {
@@ -256,7 +287,9 @@ $('input[name=script]').value = localStorage.getItem('rs-speedrun.script') ?? '/
 
 refresh();
 refreshCheckpoints();
+refreshBatches();
 setInterval(refresh, 1000);
+setInterval(refreshBatches, 3000);
 setInterval(refreshCheckpoints, 10000);
 setInterval(refreshLog, 2000);
 </script>

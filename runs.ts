@@ -170,6 +170,10 @@ const botEnvPath = (id: string) => path.join(BOTS_DIR, id, 'bot.env');
 // where maxkit-style scripts keep their step state (markers, quest stage) and logs
 const botStateDir = (id: string) => path.join(BOTS_DIR, id, 'run');
 const scriptExitPath = (id: string) => path.join(runDir(id), 'script.exit');
+// a script may write its own result here (JSON); batches collect it
+export const scriptResultPath = (id: string) => path.join(runDir(id), 'result.json');
+export const runLogPath = (id: string, name: string) => logPath(id, name);
+export const botRunDir = (id: string) => botStateDir(id);
 
 function save(run: Run) {
     fs.writeFileSync(path.join(runDir(run.id), 'run.json'), JSON.stringify(run, null, 2));
@@ -469,6 +473,10 @@ function closeViewer(run: Run, reason?: string) {
 
 // ---------------------------------------------------------------- lifecycle
 
+export function getRun(id: string): Run | undefined {
+    return runs.get(id);
+}
+
 function mustGet(id: string): Run {
     const run = runs.get(id);
     if (!run) throw new Error(`no run ${id}`);
@@ -716,6 +724,7 @@ export async function removeRun(id: string) {
 function startScript(run: Run) {
     const botEnv = parseEnvFile(botEnvPath(run.id));
     fs.rmSync(scriptExitPath(run.id), { force: true });
+    fs.rmSync(scriptResultPath(run.id), { force: true });
     // the outer shell writes the script's exit code (the process is detached, so the
     // manager can't wait on it); the script runs in a shell of its own, so `exec` in it is fine
     run.pids.script = spawnDetached(run.id, 'script', ['/bin/sh', '-c', '/bin/sh -c "$1"; echo $? > "$2"', 'sh', run.script, scriptExitPath(run.id)], RS_SDK, childEnv({
@@ -724,6 +733,7 @@ function startScript(run: Run) {
         RUN_DIR: runDir(run.id),
         // scripts call back for checkpoints (POST /api/runs/$RUN_ID/checkpoint)
         RS_SPEEDRUN_URL: `http://localhost:${APP_PORT}`,
+        RESULT_FILE: scriptResultPath(run.id),
         ...(run.checkpoint ? { CHECKPOINT: run.checkpoint } : {})
     }));
     run.scriptGroup = run.pids.script;
