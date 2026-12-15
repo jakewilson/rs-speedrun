@@ -328,8 +328,9 @@ function chromePids(id: string): number[] {
     return res.stdout.split('\n').filter(Boolean).map(Number);
 }
 
+// audio=0: the engine sends no sound (DISABLE_AUDIO), and this stops the client's own title song
 function botUrl(run: Run) {
-    return `http://localhost:${run.ports.web}/bot?bot=${encodeURIComponent(run.id)}&password=${encodeURIComponent(run.password)}`;
+    return `http://localhost:${run.ports.web}/bot?bot=${encodeURIComponent(run.id)}&password=${encodeURIComponent(run.password)}&audio=0`;
 }
 
 // the watch page frames the game client and shows the stats panel beside it
@@ -604,6 +605,8 @@ async function boot(run: Run, engineEnv: Record<string, string>) {
         HISCORES_WEB_PORT: String(ports.web + 4),
         STOP_AT_TOTAL_LEVEL: run.stopAtTotalLevel ?? 'max',
         IDLE_STOP_TICKS: String(run.idleStopTicks ?? 0),
+        // music, jingles and sound effects play out of step at high tick rates
+        DISABLE_AUDIO: 'true',
         ...(run.viewOnlyBrowser ? { BROWSER_VIEW_ONLY: 'true' } : {})
     }));
     save(run);

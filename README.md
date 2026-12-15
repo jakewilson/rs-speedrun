@@ -12,7 +12,7 @@ rs-speedrun drives an rs-sdk checkout; it doesn't include the game. By default i
 
 That checkout needs:
 
-- The engine changes in `patches/rs-sdk-engine.patch` (pause, run status, stop at total level). Apply them with `git -C <rs-sdk> am patches/rs-sdk-engine.patch`.
+- The engine changes in `patches/rs-sdk-engine.patch` (pause, run status, stop at total level, no audio). Apply them with `git -C <rs-sdk> am patches/rs-sdk-engine.patch`.
 - `bun install` in `server/engine`, `server/gateway` and `server/webclient`.
 - A built engine cache (start the engine once: `cd server/engine && bun run start`) and a built browser client (`cd server/webclient && bun run build`).
 
@@ -49,6 +49,10 @@ A run also stops if the player goes 1,000 ticks without doing anything. The engi
 When it runs out, the engine writes `finished.json` with `"reason": "idle"` and `idleTicks`, saves the player and shuts down, the same way as the stop at max. The run list shows the run as "stopped idle" with a note saying the player was logged out for idling. A watch page that is open puts "Logged out for idling too long" over the login screen the client falls back to. On the hiscores it ranks like any unfinished run, by total level, and never counts as maxed or as hitting its target.
 
 Set another number in the "Stop if idle (ticks)" field, or 0 to never stop. Runs started before this have no idle stop.
+
+## Audio
+
+Runs have no sound. At high tick rates the browser played music, jingles and sound effects out of step with the game, so every run's engine starts with `DISABLE_AUDIO=true` and sends none of them, and the watch page loads the client with `audio=0`, which also stops the title song the client starts on its own.
 
 ## Hiscores
 
@@ -133,3 +137,4 @@ All in `patches/rs-sdk-engine.patch`:
 - `GET /run/snapshot?username=<name>` on the management port: the player's save (base64) between two ticks, with the save profile, tick, playtime, total level and position. Checkpoints use it.
 - The engine's `/gateway` proxy honours `AGENT_PORT` instead of always using 7780 (`server/engine/src/web/websocket.ts`).
 - `BROWSER_VIEW_ONLY`: browser sockets (the ones that send an `Origin` header) become view-only clients (`NetworkPlayer.attachViewer`, `Player.writeClientState`, the view-only branch at the top of `World.processLogins`), and `/gateway` refuses connections. Each viewer has its own rsbuf build (`rsbuf.ViewBuild`) and loaded-zone set, so `updatePlayers`, `updateNpcs` and `updateZones` encode per socket. `/run/status` reports each player's `viewers`.
+- `DISABLE_AUDIO`: `Player.playSong`, `Player.playJingle` and the `sound_synth` command send nothing. In the browser client (`server/webclient/src/client/Client.ts`), `?audio=0` skips the title song and ignores song, jingle and sound packets.

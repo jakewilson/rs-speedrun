@@ -1,7 +1,7 @@
 From 4717f3f8186be91360f4814105f3d127a8bc444f Mon Sep 17 00:00:00 2001
 From: Jake Wilson <jake@jakewilson.org>
 Date: Mon, 14 Dec 2026 15:58:02 -0500
-Subject: [PATCH 1/6] Engine support for rs-speedrun: pause, run status, stop
+Subject: [PATCH 1/7] Engine support for rs-speedrun: pause, run status, stop
  at total level
 
 - World.paused: the cycle skips all game logic and keeps currentTick
@@ -275,7 +275,7 @@ index 14eaa00..cfd583d 100644
 From 6d0c6b1bffedc313976d180264d21207d68e0c4f Mon Sep 17 00:00:00 2001
 From: Jake Wilson <jake@jakewilson.org>
 Date: Mon, 14 Dec 2026 16:09:26 -0500
-Subject: [PATCH 2/6] rs-speedrun: per-skill stats in /run/status
+Subject: [PATCH 2/7] rs-speedrun: per-skill stats in /run/status
 
 Each player now carries stats: name, base level, current (boosted or
 drained) level and XP for every enabled skill, plus xpFor99 at the top
@@ -326,7 +326,7 @@ index bd5a4d2..c4b020b 100644
 From 580e9b6b294067ef842ae8053d91df5dd040a77b Mon Sep 17 00:00:00 2001
 From: Jake Wilson <jake@jakewilson.org>
 Date: Mon, 14 Dec 2026 16:39:54 -0500
-Subject: [PATCH 3/6] rs-speedrun: view-only browser clients
+Subject: [PATCH 3/7] rs-speedrun: view-only browser clients
  (BROWSER_VIEW_ONLY)
 
 With BROWSER_VIEW_ONLY=true a browser login for a player already in the
@@ -674,7 +674,7 @@ index cfd583d..c596c30 100644
 From fbfaca2c836d883112821003c858f483ed23d8b3 Mon Sep 17 00:00:00 2001
 From: Jake Wilson <jake@jakewilson.org>
 Date: Mon, 14 Dec 2026 17:18:18 -0500
-Subject: [PATCH 4/6] rs-speedrun: viewers get their own player, npc and zone
+Subject: [PATCH 4/7] rs-speedrun: viewers get their own player, npc and zone
  tracking
 
 Attaching a view-only browser used to restart player, npc and zone
@@ -1132,7 +1132,7 @@ index 94f7902..9edda50 100644
 From 1b7a900b279597d0d5468fc9bf5d3e20fa9c179d Mon Sep 17 00:00:00 2001
 From: Jake Wilson <jake@jakewilson.org>
 Date: Mon, 14 Dec 2026 22:51:53 -0500
-Subject: [PATCH 5/6] rs-speedrun: stop the server when the player idles
+Subject: [PATCH 5/7] rs-speedrun: stop the server when the player idles
  (IDLE_STOP_TICKS)
 
 With IDLE_STOP_TICKS set, the engine ends the run once a logged-in player
@@ -1297,7 +1297,7 @@ index 9edda50..99cc9a7 100644
 From 34c7c02ef7e7db2609a7c3df12c40f5790f7d4ce Mon Sep 17 00:00:00 2001
 From: Jake Wilson <jake@jakewilson.org>
 Date: Mon, 14 Dec 2026 23:08:11 -0500
-Subject: [PATCH 6/6] rs-speedrun: GET /run/snapshot returns a player's save
+Subject: [PATCH 6/7] rs-speedrun: GET /run/snapshot returns a player's save
  for checkpoints
 
 The management route answers with the player's save bytes (base64) as of
@@ -1341,6 +1341,136 @@ index 99cc9a7..9917ae5 100644
              '/memory': (req: Request) => Response.json(getMemoryDiagnostics(new URL(req.url).searchParams.has('history'))),
              '/memory/heap': async () => {
                  const { heapStats } = await import('bun:jsc');
+-- 
+2.50.1 (Apple Git-155)
+
+
+From 79da4dc26e4f6357837d8d5dfcb6c318f593f6a0 Mon Sep 17 00:00:00 2001
+From: Jake Wilson <jake@jakewilson.org>
+Date: Tue, 15 Dec 2026 17:14:07 -0500
+Subject: [PATCH 7/7] rs-speedrun: DISABLE_AUDIO engine flag and ?audio=0
+ client param
+
+At high tick rates the browser plays music, jingles and sound effects
+out of step with the game. With DISABLE_AUDIO the engine sends no
+MIDI_SONG, MIDI_JINGLE or SYNTH_SOUND packets (playSong, playJingle
+and the sound_synth command return early).
+
+The browser client starts scape_main on the title screen on its own and
+only stops it on logout, so with the server sending no songs it would
+loop for the whole session. ?audio=0 on the client page skips the
+title song and ignores any song, jingle or sound packet.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ server/engine/src/engine/entity/Player.ts           |  8 ++++++++
+ .../engine/src/engine/script/handlers/PlayerOps.ts  |  2 +-
+ server/engine/src/util/Environment.ts               |  3 +++
+ server/webclient/src/client/Client.ts               | 13 +++++++++++--
+ 4 files changed, 23 insertions(+), 3 deletions(-)
+
+diff --git a/server/engine/src/engine/entity/Player.ts b/server/engine/src/engine/entity/Player.ts
+index f42c3c9..c9c2d6b 100644
+--- a/server/engine/src/engine/entity/Player.ts
++++ b/server/engine/src/engine/entity/Player.ts
+@@ -2169,10 +2169,18 @@ export default class Player extends PathingEntity {
+     }
+ 
+     playSong(id: number) {
++        if (Environment.DISABLE_AUDIO) {
++            return;
++        }
++
+         this.write(new MidiSong(id));
+     }
+ 
+     playJingle(id: number): void {
++        if (Environment.DISABLE_AUDIO) {
++            return;
++        }
++
+         this.write(new MidiJingle(id, Midi.getLength(id)));
+     }
+ 
+diff --git a/server/engine/src/engine/script/handlers/PlayerOps.ts b/server/engine/src/engine/script/handlers/PlayerOps.ts
+index 4920db9..2777dbf 100644
+--- a/server/engine/src/engine/script/handlers/PlayerOps.ts
++++ b/server/engine/src/engine/script/handlers/PlayerOps.ts
+@@ -479,7 +479,7 @@ const PlayerOps: CommandHandlers = {
+         check(synth, NumberNotNull);
+ 
+         const player = state.activePlayer;
+-        if (player.lowMemory) {
++        if (player.lowMemory || Environment.DISABLE_AUDIO) {
+             return;
+         }
+ 
+diff --git a/server/engine/src/util/Environment.ts b/server/engine/src/util/Environment.ts
+index 803283e..2ccc94b 100644
+--- a/server/engine/src/util/Environment.ts
++++ b/server/engine/src/util/Environment.ts
+@@ -71,6 +71,9 @@ export default {
+     // view-only second client and the headless client keeps playing; /gateway refuses
+     // browsers so the page can't take the bot's gateway session.
+     BROWSER_VIEW_ONLY: tryParseBoolean(process.env.BROWSER_VIEW_ONLY, false),
++    // rs-speedrun: send no music, jingles or sound effects. At high tick rates the
++    // browser plays them out of step with the game.
++    DISABLE_AUDIO: tryParseBoolean(process.env.DISABLE_AUDIO, false),
+     HISCORES_HIDDEN_NAMES: (process.env.HISCORES_HIDDEN_NAMES || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean),
+     BANNED_USERNAME_WORDS: (process.env.BANNED_USERNAME_WORDS || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean)
+ };
+diff --git a/server/webclient/src/client/Client.ts b/server/webclient/src/client/Client.ts
+index 6409c6f..9926e1e 100644
+--- a/server/webclient/src/client/Client.ts
++++ b/server/webclient/src/client/Client.ts
+@@ -663,6 +663,10 @@ export class Client extends GameShell {
+ 
+     private readonly searchParams: URLSearchParams;
+ 
++    // rs-speedrun: ?audio=0 plays no music, jingles or sound effects, including the
++    // title song (the watch page's server sends none, so nothing would replace it)
++    private readonly audioOff: boolean;
++
+     // rs-sdk: Bot SDK overlay for bot development (dynamically loaded when enabled)
+     private botOverlay: InstanceType<typeof import('#/bot/index.js').BotOverlay> | null = null;
+     private botAutoLoginAttempted: boolean = false;
+@@ -681,6 +685,7 @@ export class Client extends GameShell {
+     constructor(nodeid: number, lowmem: boolean, members: boolean, maxMessageLength?: number, profanityFilter?: boolean) {
+         super();
+         this.searchParams = new URLSearchParams(window.location.search);
++        this.audioOff = this.searchParams.get('audio') === '0';
+ 
+         // rs-sdk: capture the server-configured chat cap before the undefined-guard
+         // below (the guard only concerns the core three params).
+@@ -3080,6 +3085,10 @@ export class Client extends GameShell {
+     }
+ 
+     saveMidi(data: Uint8Array, fading: boolean) {
++        if (this.audioOff) {
++            return;
++        }
++
+         playMidi(data, this.midiVolume, fading);
+     }
+ 
+@@ -3361,7 +3370,7 @@ export class Client extends GameShell {
+             AnimFrame.init(this.onDemand.getAnimFrameCount());
+             Model.init(this.onDemand.getFileCount(0), this.onDemand);
+ 
+-            if (!Client.lowMem) {
++            if (!Client.lowMem && !this.audioOff) {
+                 this.midiSong = 0; // scape_main
+                 this.midiSong = this.getIntParam('music', this.midiSong);
+                 this.midiFading = true;
+@@ -9753,7 +9762,7 @@ export class Client extends GameShell {
+                 const loops: number = this.in.g1();
+                 const delay: number = this.in.g2();
+ 
+-                if (this.waveEnabled && !Client.lowMem && this.waveCount < 50) {
++                if (this.waveEnabled && !Client.lowMem && !this.audioOff && this.waveCount < 50) {
+                     this.waveIds[this.waveCount] = soundId;
+                     this.waveLoops[this.waveCount] = loops;
+                     this.waveDelay[this.waveCount] = delay + JagFX.delays[soundId];
 -- 
 2.50.1 (Apple Git-155)
 
