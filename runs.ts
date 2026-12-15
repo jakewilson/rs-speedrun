@@ -96,6 +96,9 @@ export interface Run {
     pids: Partial<Record<ProcName, number>>;
     scriptExit?: number | null;
     scriptStarted?: boolean;
+    // the script's process group: background children (an observer) outlive the script's
+    // own shell, so teardown signals the group even after the shell is gone
+    scriptGroup?: number;
     liteRestarts: number;
     last?: EngineStatus;
     stopAtTotalLevel: string; // 'max', a number, or '0' for never
@@ -107,6 +110,32 @@ export interface Run {
     // browser only watches, so switching never moves the session. Runs started before
     // this (older engines) still switch by session takeover.
     viewOnlyBrowser?: boolean;
+    // started from a checkpoint (its ref, <run>/<label>): the account loads that save
+    // instead of starting new, and the run stays off the hiscores
+    checkpoint?: string;
+    stopWhenScriptExits?: boolean; // default for checkpoint runs: the script is the segment
+    stopAfterTicks?: number; // stop at this world tick (0 or unset = never)
+    stopReason?: string; // why the manager stopped the run on its own
+}
+
+// A player save taken between two ticks, plus the bot's step state, so a later run can
+// start from that point instead of from a new account. Checkpoints live in
+// checkpoints/<run>/<label>/ and outlive the run that made them.
+export interface Checkpoint {
+    ref: string; // <run>/<label>: what createRun's checkpoint option takes
+    run: string;
+    label: string;
+    createdAt: number;
+    profile: string; // the engine's save folder (data/players/<profile>/)
+    tickRate: number;
+    worldTick: number;
+    playtimeTicks: number;
+    totalLevel: number;
+    pos: { x: number; z: number; level: number };
+    paused: boolean;
+    stats?: SkillStatus[];
+    stateFiles: string[]; // copied from <rs-sdk>/bots/<run>/run
+    extra?: Record<string, unknown>; // whatever the caller sent, e.g. the supervisor's runTick
 }
 
 // Live-only state, not persisted.
@@ -138,6 +167,9 @@ const runDir = (id: string) => path.join(RUNS_DIR, id);
 const logPath = (id: string, name: string) => path.join(runDir(id), `${name}.log`);
 const chromeProfile = (id: string) => path.join(runDir(id), 'chrome-profile');
 const botEnvPath = (id: string) => path.join(BOTS_DIR, id, 'bot.env');
+// where maxkit-style scripts keep their step state (markers, quest stage) and logs
+const botStateDir = (id: string) => path.join(BOTS_DIR, id, 'run');
+const scriptExitPath = (id: string) => path.join(runDir(id), 'script.exit');
 
 function save(run: Run) {
     fs.writeFileSync(path.join(runDir(run.id), 'run.json'), JSON.stringify(run, null, 2));
@@ -147,6 +179,16 @@ function alive(pid?: number): boolean {
     if (!pid) return false;
     try {
         process.kill(pid, 0);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+function groupAlive(pgid?: number): boolean {
+    if (!pgid) return false;
+    try {
+        process.kill(-pgid, 0);
         return true;
     } catch {
         return false;
@@ -440,6 +482,9 @@ export interface CreateOptions {
     script?: string;
     stopAtTotalLevel?: string;
     idleStopTicks?: string | number;
+    checkpoint?: string; // <run>/<label>
+    stopWhenScriptExits?: boolean;
+    stopAfterTicks?: string | number;
 }
 
 export async function createRun(opts: CreateOptions): Promise<Run> {
@@ -448,8 +493,10 @@ export async function createRun(opts: CreateOptions): Promise<Run> {
     if (runs.has(id) || fs.existsSync(runDir(id))) throw new Error(`a run named ${id} already exists`);
     if (fs.existsSync(path.join(BOTS_DIR, id))) throw new Error(`bots/${id} already exists (an account on another server); pick another name`);
 
+    const checkpoint = opts.checkpoint ? readCheckpoint(String(opts.checkpoint).trim()) : null;
     const engineEnv = parseEnvFile(path.join(ENGINE, '.env'));
-    const tickRate = opts.tickRate && opts.tickRate >= 20 ? Math.floor(opts.tickRate) : Number(engineEnv.NODE_TICKRATE ?? 400);
+    // a checkpoint run keeps its source run's tick rate unless told otherwise, so ticks compare
+    const tickRate = opts.tickRate && opts.tickRate >= 20 ? Math.floor(opts.tickRate) : (checkpoint?.tickRate ?? Number(engineEnv.NODE_TICKRATE ?? 400));
     let stopAt = String(opts.stopAtTotalLevel ?? '').trim().toLowerCase();
     if (stopAt === '' ) stopAt = 'max';
     if (stopAt === 'off' || stopAt === 'never') stopAt = '0';
@@ -459,6 +506,9 @@ export async function createRun(opts: CreateOptions): Promise<Run> {
     if (idleText === 'off' || idleText === 'never') idleText = '0';
     if (!/^\d{1,7}$/.test(idleText)) throw new Error('stop if idle: a number of ticks, or 0 for never');
     const idleStopTicks = Number(idleText);
+    const budgetText = String(opts.stopAfterTicks ?? '').trim().replace(/,/g, '');
+    if (budgetText !== '' && !/^\d{1,9}$/.test(budgetText)) throw new Error('stop after ticks: a number of world ticks, or empty for never');
+    const stopAfterTicks = Number(budgetText) || undefined;
     const ports = await allocatePorts();
     const password = Array.from(crypto.getRandomValues(new Uint8Array(12)), b => 'abcdefghijkmnpqrstuvwxyz23456789'[b % 32]).join('');
 
@@ -476,12 +526,22 @@ export async function createRun(opts: CreateOptions): Promise<Run> {
         liteRestarts: 0,
         stopAtTotalLevel: stopAt,
         idleStopTicks,
-        viewOnlyBrowser: true
+        viewOnlyBrowser: true,
+        ...(checkpoint ? { checkpoint: checkpoint.ref } : {}),
+        ...(stopAfterTicks ? { stopAfterTicks } : {}),
+        stopWhenScriptExits: opts.stopWhenScriptExits ?? !!checkpoint
     };
     runs.set(id, run);
     save(run);
 
     fs.mkdirSync(path.join(BOTS_DIR, id), { recursive: true });
+    if (checkpoint) {
+        // the step state the scripts left at the checkpoint (markers, quest stage), so the
+        // supervisor sees the same finished steps the source run did
+        const from = path.join(CHECKPOINTS_DIR, checkpoint.ref, 'state');
+        fs.mkdirSync(botStateDir(id), { recursive: true });
+        for (const f of checkpoint.stateFiles) fs.copyFileSync(path.join(from, f), path.join(botStateDir(id), f));
+    }
     fs.writeFileSync(
         botEnvPath(id),
         [
@@ -513,6 +573,15 @@ async function boot(run: Run, engineEnv: Record<string, string>) {
     const { id, ports } = run;
     const engineDir = prepareEngineDir(id);
     logLine(id, `boot on ports web ${ports.web}, management ${ports.management}, game ${ports.game}, gateway ${ports.gateway}`);
+    if (run.checkpoint) {
+        // The save goes in under this run's account name. On first login the engine
+        // registers the account and, finding a save on disk, loads it instead of a new player.
+        const cp = readCheckpoint(run.checkpoint);
+        const players = path.join(engineDir, 'data/players', cp.profile);
+        fs.mkdirSync(players, { recursive: true });
+        fs.copyFileSync(path.join(CHECKPOINTS_DIR, cp.ref, 'player.sav'), path.join(players, `${id}.sav`));
+        logLine(id, `from checkpoint ${cp.ref}: total level ${cp.totalLevel}, ${cp.playtimeTicks} player ticks, at ${cp.pos.x},${cp.pos.z},${cp.pos.level}`);
+    }
 
     run.pids.engine = spawnDetached(id, 'engine', ['bun', path.join(ENGINE, 'src/app.ts')], engineDir, childEnv({
         ...engineEnv,
@@ -562,8 +631,9 @@ async function boot(run: Run, engineEnv: Record<string, string>) {
 }
 
 async function teardown(run: Run) {
-    signalGroup(run.pids.script, 'SIGCONT');
-    signalGroup(run.pids.script, 'SIGTERM');
+    const script = run.pids.script ?? run.scriptGroup;
+    signalGroup(script, 'SIGCONT');
+    signalGroup(script, 'SIGTERM');
     stopLite(run);
     closeChrome(run.id);
     // SIGTERM makes the engine save every player and exit (World.rebootTimer(0))
@@ -571,9 +641,9 @@ async function teardown(run: Run) {
     await waitFor(() => !alive(run.pids.engine), 20_000, 250);
     signalGroup(run.pids.engine, 'SIGKILL');
     signalGroup(run.pids.gateway, 'SIGTERM');
-    await waitFor(() => !alive(run.pids.gateway) && !alive(run.pids.script), 5000, 250);
+    await waitFor(() => !alive(run.pids.gateway) && !groupAlive(script), 5000, 250);
     signalGroup(run.pids.gateway, 'SIGKILL');
-    signalGroup(run.pids.script, 'SIGKILL');
+    if (groupAlive(script)) signalGroup(script, 'SIGKILL');
 }
 
 export async function stopRun(id: string) {
@@ -645,15 +715,112 @@ export async function removeRun(id: string) {
 
 function startScript(run: Run) {
     const botEnv = parseEnvFile(botEnvPath(run.id));
-    run.pids.script = spawnDetached(run.id, 'script', ['/bin/sh', '-c', run.script], RS_SDK, childEnv({
+    fs.rmSync(scriptExitPath(run.id), { force: true });
+    // the outer shell writes the script's exit code (the process is detached, so the
+    // manager can't wait on it); the script runs in a shell of its own, so `exec` in it is fine
+    run.pids.script = spawnDetached(run.id, 'script', ['/bin/sh', '-c', '/bin/sh -c "$1"; echo $? > "$2"', 'sh', run.script, scriptExitPath(run.id)], RS_SDK, childEnv({
         ...botEnv,
         RUN_ID: run.id,
-        RUN_DIR: runDir(run.id)
+        RUN_DIR: runDir(run.id),
+        // scripts call back for checkpoints (POST /api/runs/$RUN_ID/checkpoint)
+        RS_SPEEDRUN_URL: `http://localhost:${APP_PORT}`,
+        ...(run.checkpoint ? { CHECKPOINT: run.checkpoint } : {})
     }));
+    run.scriptGroup = run.pids.script;
     run.scriptStarted = true;
     run.scriptExit = undefined;
     save(run);
     logLine(run.id, `script started: ${run.script}`);
+}
+
+// ---------------------------------------------------------------- checkpoints
+
+export const CHECKPOINTS_DIR = path.join(import.meta.dir, 'checkpoints');
+
+// Step state worth carrying: markers and small state files. Logs and the sample and
+// decision streams belong to the run that wrote them.
+function isStateFile(dir: string, f: string) {
+    if (f.endsWith('.log') || f.endsWith('.jsonl') || f === 'status.json') return false;
+    const st = fs.statSync(path.join(dir, f));
+    return st.isFile() && st.size <= 1_000_000;
+}
+
+export function readCheckpoint(ref: string): Checkpoint {
+    if (!/^[a-z0-9_]{1,12}\/[a-z0-9_.-]{1,48}$/.test(ref) || ref.includes('..')) throw new Error(`checkpoint: <run>/<label>, got "${ref}"`);
+    const file = path.join(CHECKPOINTS_DIR, ref, 'checkpoint.json');
+    if (!fs.existsSync(file)) throw new Error(`no checkpoint ${ref}`);
+    return JSON.parse(fs.readFileSync(file, 'utf8')) as Checkpoint;
+}
+
+export function listCheckpoints(): Checkpoint[] {
+    if (!fs.existsSync(CHECKPOINTS_DIR)) return [];
+    const out: Checkpoint[] = [];
+    for (const run of fs.readdirSync(CHECKPOINTS_DIR)) {
+        const dir = path.join(CHECKPOINTS_DIR, run);
+        if (!fs.statSync(dir).isDirectory()) continue;
+        for (const label of fs.readdirSync(dir)) {
+            try {
+                out.push(readCheckpoint(`${run}/${label}`));
+            } catch {
+                // half-written or hand-edited; skip it
+            }
+        }
+    }
+    return out.sort((a, b) => a.run.localeCompare(b.run) || a.createdAt - b.createdAt);
+}
+
+// Takes the player's save from the engine between two ticks (no pause needed, nothing
+// written to the run's own save folder) and the bot's step state from bots/<id>/run.
+// A label already used for this run gets .2, .3 and so on (a step retried after a
+// supervisor restart), so the first checkpoint for a step keeps its plain name.
+export async function createCheckpoint(id: string, label: string, extra: Record<string, unknown> = {}): Promise<Checkpoint> {
+    const run = mustGet(id);
+    if (run.state !== 'running' && run.state !== 'paused') throw new Error(`run is ${run.state}`);
+    const base = label.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '_').slice(0, 40);
+    if (!base) throw new Error('label: a step name or similar');
+
+    let res: Response;
+    try {
+        res = await fetch(`http://127.0.0.1:${run.ports.management}/run/snapshot?username=${encodeURIComponent(id)}`, { signal: AbortSignal.timeout(5000) });
+    } catch (err) {
+        throw new Error(`engine did not answer: ${err instanceof Error ? err.message : err}`);
+    }
+    const snap = (await res.json().catch(() => null)) as
+        | { error?: string; username: string; profile: string; tick: number; paused: boolean; playtimeTicks: number; totalLevel: number; x: number; z: number; level: number; save: string }
+        | null;
+    if (!snap) throw new Error(`this run's engine has no /run/snapshot (HTTP ${res.status}); runs started before checkpoints can't make them`);
+    if (!res.ok || snap.error) throw new Error(snap.error ?? `snapshot failed (HTTP ${res.status})`);
+
+    let name = base;
+    for (let n = 2; fs.existsSync(path.join(CHECKPOINTS_DIR, id, name)); n++) name = `${base}.${n}`;
+    const dir = path.join(CHECKPOINTS_DIR, id, name);
+    fs.mkdirSync(path.join(dir, 'state'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'player.sav'), Buffer.from(snap.save, 'base64'));
+
+    const stateDir = botStateDir(id);
+    const stateFiles = fs.existsSync(stateDir) ? fs.readdirSync(stateDir).filter(f => isStateFile(stateDir, f)) : [];
+    for (const f of stateFiles) fs.copyFileSync(path.join(stateDir, f), path.join(dir, 'state', f));
+
+    const cp: Checkpoint = {
+        ref: `${id}/${name}`,
+        run: id,
+        label: name,
+        createdAt: Date.now(),
+        profile: snap.profile,
+        tickRate: run.tickRate,
+        worldTick: snap.tick,
+        playtimeTicks: snap.playtimeTicks,
+        totalLevel: snap.totalLevel,
+        pos: { x: snap.x, z: snap.z, level: snap.level },
+        paused: snap.paused,
+        stats: run.last?.players.find(p => p.username === id)?.stats,
+        stateFiles,
+        ...(Object.keys(extra).length > 0 ? { extra } : {})
+    };
+    // written last: a checkpoint without checkpoint.json is skipped by listCheckpoints
+    fs.writeFileSync(path.join(dir, 'checkpoint.json'), JSON.stringify(cp, null, 2));
+    logLine(id, `checkpoint ${cp.ref} at world tick ${snap.tick}, ${snap.playtimeTicks} player ticks, total level ${snap.totalLevel}, ${stateFiles.length} state files`);
+    return cp;
 }
 
 // ---------------------------------------------------------------- watchdog
@@ -740,8 +907,22 @@ async function watch(run: Run) {
     if (run.script && !run.scriptStarted && run.state === 'running' && inGame) startScript(run);
     if (run.pids.script && !alive(run.pids.script)) {
         run.pids.script = undefined;
-        run.scriptExit = null; // detached, so the exit code is not visible here
-        logLine(run.id, 'script exited');
+        const code = fs.existsSync(scriptExitPath(run.id)) ? Number(fs.readFileSync(scriptExitPath(run.id), 'utf8').trim()) : NaN;
+        run.scriptExit = Number.isFinite(code) ? code : null;
+        logLine(run.id, `script exited${run.scriptExit === null ? '' : ` with code ${run.scriptExit}`}`);
+        if (run.stopWhenScriptExits && run.state === 'running') {
+            run.stopReason = `script exited${run.scriptExit === null ? '' : ` (code ${run.scriptExit})`}`;
+            save(run);
+            void stopRun(run.id);
+            return;
+        }
+    }
+    if (run.stopAfterTicks && status && status.tick >= run.stopAfterTicks && run.state === 'running') {
+        run.stopReason = `reached the ${run.stopAfterTicks.toLocaleString()}-tick limit`;
+        logLine(run.id, `world tick ${status.tick}: ${run.stopReason}`);
+        save(run);
+        void stopRun(run.id);
+        return;
     }
     save(run);
 }
@@ -839,6 +1020,8 @@ function readHiscores(): Record<string, HiscoreEntry> {
 }
 
 function entryOf(run: Run): HiscoreEntry | null {
+    // a run from a checkpoint started part way through, so its ticks don't compare
+    if (run.checkpoint) return null;
     const p = run.last?.players.find(x => x.username === run.id);
     if (!p) return null;
     return {

@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { APP_PORT, RS_SDK, createRun, liveStatus, watchInfo, listHiscores, listRuns, loadRuns, pauseRun, readLog, removeRun, resumeRun, startWatchdog, stopRun, switchToBrowser, switchToHeadless } from './runs';
+import { type CreateOptions, APP_PORT, RS_SDK, createCheckpoint, createRun, listCheckpoints, liveStatus, watchInfo, listHiscores, listRuns, loadRuns, pauseRun, readLog, removeRun, resumeRun, startWatchdog, stopRun, switchToBrowser, switchToHeadless } from './runs';
 
 const PORT = APP_PORT;
 
@@ -79,7 +79,7 @@ Bun.serve({
             GET: () => Response.json(listRuns()),
             POST: async req => {
                 try {
-                    const body = (await req.json()) as { name: string; mode: 'headless' | 'browser'; tickRate?: number; script?: string; stopAtTotalLevel?: string; idleStopTicks?: string };
+                    const body = (await req.json()) as CreateOptions;
                     const run = await createRun(body);
                     return Response.json({ id: run.id, ports: run.ports });
                 } catch (err) {
@@ -87,6 +87,18 @@ Bun.serve({
                 }
             }
         },
+        // body: { label, ...anything else to keep in the checkpoint's extra }
+        '/api/runs/:id/checkpoint': {
+            POST: async req => {
+                try {
+                    const { label, ...extra } = (await req.json().catch(() => ({}))) as { label?: string } & Record<string, unknown>;
+                    return Response.json(await createCheckpoint(req.params.id, String(label ?? ''), extra));
+                } catch (err) {
+                    return fail(err);
+                }
+            }
+        },
+        '/api/checkpoints': () => Response.json(listCheckpoints()),
         '/api/runs/:id/log/:name': req => {
             try {
                 return new Response(readLog(req.params.id, req.params.name), { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });

@@ -1,7 +1,7 @@
 From 4717f3f8186be91360f4814105f3d127a8bc444f Mon Sep 17 00:00:00 2001
 From: Jake Wilson <jake@jakewilson.org>
 Date: Mon, 14 Dec 2026 15:58:02 -0500
-Subject: [PATCH 1/5] Engine support for rs-speedrun: pause, run status, stop
+Subject: [PATCH 1/6] Engine support for rs-speedrun: pause, run status, stop
  at total level
 
 - World.paused: the cycle skips all game logic and keeps currentTick
@@ -275,7 +275,7 @@ index 14eaa00..cfd583d 100644
 From 6d0c6b1bffedc313976d180264d21207d68e0c4f Mon Sep 17 00:00:00 2001
 From: Jake Wilson <jake@jakewilson.org>
 Date: Mon, 14 Dec 2026 16:09:26 -0500
-Subject: [PATCH 2/5] rs-speedrun: per-skill stats in /run/status
+Subject: [PATCH 2/6] rs-speedrun: per-skill stats in /run/status
 
 Each player now carries stats: name, base level, current (boosted or
 drained) level and XP for every enabled skill, plus xpFor99 at the top
@@ -326,7 +326,7 @@ index bd5a4d2..c4b020b 100644
 From 580e9b6b294067ef842ae8053d91df5dd040a77b Mon Sep 17 00:00:00 2001
 From: Jake Wilson <jake@jakewilson.org>
 Date: Mon, 14 Dec 2026 16:39:54 -0500
-Subject: [PATCH 3/5] rs-speedrun: view-only browser clients
+Subject: [PATCH 3/6] rs-speedrun: view-only browser clients
  (BROWSER_VIEW_ONLY)
 
 With BROWSER_VIEW_ONLY=true a browser login for a player already in the
@@ -674,7 +674,7 @@ index cfd583d..c596c30 100644
 From fbfaca2c836d883112821003c858f483ed23d8b3 Mon Sep 17 00:00:00 2001
 From: Jake Wilson <jake@jakewilson.org>
 Date: Mon, 14 Dec 2026 17:18:18 -0500
-Subject: [PATCH 4/5] rs-speedrun: viewers get their own player, npc and zone
+Subject: [PATCH 4/6] rs-speedrun: viewers get their own player, npc and zone
  tracking
 
 Attaching a view-only browser used to restart player, npc and zone
@@ -1132,7 +1132,7 @@ index 94f7902..9edda50 100644
 From 1b7a900b279597d0d5468fc9bf5d3e20fa9c179d Mon Sep 17 00:00:00 2001
 From: Jake Wilson <jake@jakewilson.org>
 Date: Mon, 14 Dec 2026 22:51:53 -0500
-Subject: [PATCH 5/5] rs-speedrun: stop the server when the player idles
+Subject: [PATCH 5/6] rs-speedrun: stop the server when the player idles
  (IDLE_STOP_TICKS)
 
 With IDLE_STOP_TICKS set, the engine ends the run once a logged-in player
@@ -1290,6 +1290,57 @@ index 9edda50..99cc9a7 100644
          finished: World.finished,
          players
      };
+-- 
+2.50.1 (Apple Git-155)
+
+
+From 34c7c02ef7e7db2609a7c3df12c40f5790f7d4ce Mon Sep 17 00:00:00 2001
+From: Jake Wilson <jake@jakewilson.org>
+Date: Mon, 14 Dec 2026 23:08:11 -0500
+Subject: [PATCH 6/6] rs-speedrun: GET /run/snapshot returns a player's save
+ for checkpoints
+
+The management route answers with the player's save bytes (base64) as of
+the last finished tick, plus the save profile, world tick, playtime, total
+level and position. The world cycle is synchronous, so the handler never
+runs mid-tick, and it works while paused. Nothing is written to disk.
+rs-speedrun stores the save and starts later runs from it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ server/engine/src/web/index.ts | 19 +++++++++++++++++++
+ 1 file changed, 19 insertions(+)
+
+diff --git a/server/engine/src/web/index.ts b/server/engine/src/web/index.ts
+index 99cc9a7..9917ae5 100644
+--- a/server/engine/src/web/index.ts
++++ b/server/engine/src/web/index.ts
+@@ -418,6 +418,25 @@ export async function startManagementWeb() {
+                     return Response.json(getRunStatus());
+                 }
+             },
++            // rs-speedrun checkpoints: the player's save as of the last finished tick (the cycle is
++            // synchronous, so this never runs mid-tick). Works while paused. Nothing is written to disk.
++            '/run/snapshot': (req: Request) => {
++                const username = toSafeName(new URL(req.url).searchParams.get('username') ?? '');
++                const player = [...World.playerLoop.all()].find(p => p.username === username);
++                if (!player) return Response.json({ error: `${username || 'username'} is not in the world` }, { status: 404 });
++                return Response.json({
++                    username: player.username,
++                    profile: Environment.node.profile,
++                    tick: World.currentTick,
++                    paused: World.paused,
++                    playtimeTicks: player.playtime,
++                    totalLevel: totalLevel(player.baseLevels),
++                    x: player.x,
++                    z: player.z,
++                    level: player.level,
++                    save: Buffer.from(player.save(false)).toString('base64')
++                });
++            },
+             '/memory': (req: Request) => Response.json(getMemoryDiagnostics(new URL(req.url).searchParams.has('history'))),
+             '/memory/heap': async () => {
+                 const { heapStats } = await import('bun:jsc');
 -- 
 2.50.1 (Apple Git-155)
 

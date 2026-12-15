@@ -12,7 +12,7 @@ main { max-width: 1180px; margin: 0 auto; padding: 24px 16px 40px; display: flex
 .header .title span { color: var(--yellow); }
 .header nav { margin-left: auto; font-weight: bold; }
 form { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: end; justify-content: center; }
-input[name=name] { width: 120px; } input[name=tickRate] { width: 90px; } input[name=stopAtTotalLevel] { width: 100px; } input[name=idleStopTicks] { width: 100px; } input[name=script] { width: 330px; }
+input[name=name] { width: 120px; } input[name=tickRate] { width: 90px; } input[name=stopAtTotalLevel] { width: 100px; } input[name=idleStopTicks] { width: 100px; } input[name=stopAfterTicks] { width: 100px; } select[name=checkpoint] { max-width: 260px; } input[name=script] { width: 330px; }
 #formError { color: var(--red); flex-basis: 100%; text-align: center; font-weight: bold; }
 #formError:empty { display: none; }
 .tablewrap { overflow-x: auto; }
@@ -55,6 +55,8 @@ pre { margin: 0; max-height: 420px; overflow: auto; background: #050505; border:
         <label>Tick ms<input name="tickRate" type="number" min="20" step="10" placeholder="from .env"></label>
         <label>Stop at total<input name="stopAtTotalLevel" placeholder="1881 (max)" autocomplete="off"></label>
         <label>Stop if idle (ticks)<input name="idleStopTicks" placeholder="1000" autocomplete="off" title="Stop the run when the player goes this many ticks without an action or XP. 0 for never."></label>
+        <label>Start from<select name="checkpoint" title="A checkpoint loads that save into the new account and copies its step state. Runs from a checkpoint stop when their script exits and stay off the hiscores."><option value="">New account</option></select></label>
+        <label>Stop after (ticks)<input name="stopAfterTicks" placeholder="never" autocomplete="off" title="Stop the run at this world tick. Empty for never."></label>
         <label>Script (optional, runs in the rs-sdk folder once in game)<input name="script" placeholder="bun bots/maxkit/supervisor.ts" autocomplete="off"></label>
         <button class="btn red" type="submit">Start run</button>
         <div id="formError"></div>
@@ -153,9 +155,10 @@ function render() {
             ? `<div class="note err">${esc(r.error)}</div>`
             : r.finished?.reason === 'idle'
               ? `<div class="note">Logged out for idling ${fmt(r.finished.idleTicks)} ticks</div>`
+              : r.stopReason ? `<div class="note">Stopped: ${esc(r.stopReason)}</div>`
               : r.note ? `<div class="note">${esc(r.note)}</div>` : '';
         return `<tr data-id="${r.id}" class="${r.id === selected ? 'sel' : ''}">
-            <td><div class="name">${esc(r.id)}</div><div class="sub">:${r.ports.web} · ${r.tickRate} ms</div></td>
+            <td><div class="name">${esc(r.id)}</div><div class="sub">:${r.ports.web} · ${r.tickRate} ms</div>${r.checkpoint ? `<div class="sub">from ${esc(r.checkpoint)}</div>` : ''}</td>
             <td><span class="st-${r.finished?.reason === 'idle' ? 'stopped' : r.state}">${stateLabel(r)}</span>${extra}</td>
             <td>${client}</td>
             <td class="num">${fmt(r.last?.tick)}</td>
@@ -222,7 +225,8 @@ $('#dTabs').addEventListener('click', e => {
 $('#newRun').addEventListener('submit', async e => {
     e.preventDefault();
     const f = new FormData(e.target);
-    const body = { name: f.get('name'), mode: f.get('mode'), script: f.get('script'), stopAtTotalLevel: f.get('stopAtTotalLevel'), idleStopTicks: f.get('idleStopTicks') };
+    const body = { name: f.get('name'), mode: f.get('mode'), script: f.get('script'), stopAtTotalLevel: f.get('stopAtTotalLevel'), idleStopTicks: f.get('idleStopTicks'), stopAfterTicks: f.get('stopAfterTicks') };
+    if (f.get('checkpoint')) body.checkpoint = f.get('checkpoint');
     if (f.get('tickRate')) body.tickRate = Number(f.get('tickRate'));
     $('#formError').textContent = '';
     const res = await fetch('/api/runs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -233,8 +237,22 @@ $('#newRun').addEventListener('submit', async e => {
     refresh();
 });
 
+// checkpoints change only when a run makes one, so a slow poll is enough
+async function refreshCheckpoints() {
+    try {
+        const cps = await (await fetch('/api/checkpoints')).json();
+        const sel = $('select[name=checkpoint]');
+        const keep = sel.value;
+        sel.innerHTML = '<option value="">New account</option>' + cps.map(c =>
+            `<option value="${esc(c.ref)}">${esc(c.ref)} (total ${fmt(c.totalLevel)}, ${fmt(c.playtimeTicks)} ticks)</option>`).join('');
+        if (cps.some(c => c.ref === keep)) sel.value = keep;
+    } catch { /* manager restarting */ }
+}
+
 refresh();
+refreshCheckpoints();
 setInterval(refresh, 1000);
+setInterval(refreshCheckpoints, 10000);
 setInterval(refreshLog, 2000);
 </script>
 </body>

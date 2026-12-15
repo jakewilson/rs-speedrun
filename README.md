@@ -26,7 +26,7 @@ Starting a run named `maxrun7`:
 2. Builds `runs/maxrun7/engine/` (in this repo, gitignored) with empty player saves and sqlite, and symlinks to rs-sdk's cache (`data/pack`), config, maps and browser client bundle. The engine settings come from rs-sdk's `server/engine/.env` and `data/config/world.json`, the same as its shared local server, except the tick rate if you set one.
 3. Writes `<rs-sdk>/bots/maxrun7/bot.env` pointing at that engine and gateway with a random password, so `bun sdk/cli.ts maxrun7` and scripts work as usual.
 4. Starts the headless lite runner, which plays for the whole run. If you picked the browser client, it also opens the watch page in your default browser.
-5. If you gave a script, runs it in the rs-sdk folder once the player is in game, with the run's bot.env loaded into its environment (`BOT_USERNAME`, `PASSWORD`, `GATEWAY_URL`, plus `RUN_ID` and `RUN_DIR`).
+5. If you gave a script, runs it in the rs-sdk folder once the player is in game, with the run's bot.env loaded into its environment (`BOT_USERNAME`, `PASSWORD`, `GATEWAY_URL`, plus `RUN_ID`, `RUN_DIR`, `RS_SPEEDRUN_URL` for calling back into the app, and `CHECKPOINT` on runs started from one). The script's exit code shows in the run's manager log.
 
 The pages copy the 2004 RuneScape website (the rs-sdk hiscores page and the Lost City title page). Shared styles are in `rs.css`; the images (skill icons, stone textures, the hiscores frame) are served from rs-sdk's `server/engine/public/img` at `/img/`, so this repo doesn't carry copies.
 
@@ -77,6 +77,26 @@ Two limits:
 - Watch needs a login, and logins only complete while the world ticks, so resume before opening a browser. A browser that is already watching stays connected through a pause, and Close works while paused.
 - Scripts that wait with wall-clock timeouts (most `bot.*` methods take one) see all the paused time pass at once on resume, so a call that was mid-wait when you paused can time out.
 
+## Checkpoints
+
+A checkpoint is the player's save at one moment plus the bot's step state, so a later run can start there instead of replaying everything before it. Practising one step from a checkpoint takes as long as that step, not the hours of run in front of it.
+
+A script makes one with `POST /api/runs/<run>/checkpoint` and a JSON body `{"label": "<step>"}`; any other fields are kept in the checkpoint as `extra`. The app asks the engine for the save (`GET /run/snapshot` on the management port, taken between two ticks, nothing written to the run's own save folder), copies the step state from `<rs-sdk>/bots/<run>/run` (every file there except `*.log`, `*.jsonl` and `status.json`: `.stepdone` markers, `rmquest.json` and the like) and writes both to `checkpoints/<run>/<label>/`. A label the run already used gets `.2`, `.3` and so on, so a step retried after a supervisor restart doesn't replace its first checkpoint. Checkpoints outlive their run; delete the folder to drop one. `GET /api/checkpoints` lists them.
+
+The maxkit supervisor makes one before every step's first try when it runs under the app (it sees `RUN_ID` and `RS_SPEEDRUN_URL`), except under `--only`.
+
+To start from one, pick it under "Start from" (or pass `"checkpoint": "<run>/<label>"` to `POST /api/runs`). The new account loads that save on first login and gets a copy of the step state, and the run:
+
+- keeps the source run's tick rate unless you set one,
+- stops itself when its script exits ("Stopped: script exited (code 0)"),
+- stays off the hiscores, since it started part way through.
+
+With maxkit, set the script to `<mine99 worktree>/bots/maxkit/speedrun.sh`. On a checkpoint run it replays that checkpoint's step (`supervisor.ts --only <step>`) and exits, and the step's ticks are in `bots/<run>/run/steps.jsonl`. On a new account it runs the whole plan.
+
+What a checkpoint doesn't carry is world state: shop stock and prices, ground items and NPC positions start fresh. A step that buys from a shop the run already drained (Aubury's runes, Lowe's arrows) is cheaper from a checkpoint than in a full run.
+
+"Stop after (ticks)" stops any run at that world tick, which on a checkpoint run counts from the restore. The manager checks once a second, so a run can go up to about 50 ticks past the limit at 20 ms ticks.
+
 ## Stop and remove
 
 Stop shuts the engine down the normal way (it saves the player) and kills the rest. The row stays with its final ticks. Remove deletes `runs/<name>/` and the `<rs-sdk>/bots/<name>/bot.env` the manager wrote. Anything else a script saved in that folder stays.
@@ -89,5 +109,6 @@ All in `patches/rs-sdk-engine.patch`:
 - `STOP_AT_TOTAL_LEVEL` (`max` or a number; unset means off, so the shared server never stops itself) and `World.checkStopAtTotalLevel`, which runs at the end of every tick.
 - `IDLE_STOP_TICKS` (unset or 0 means off), `Player.lastActiveTick` (set by user-event packets in `NetworkPlayer.read` and by `Player.addXp`) and `World.checkIdleStop`, which runs after the total level check.
 - `GET /run/status` (tick, pause, players, stop target, idle limit, finish result), `POST /run/pause` and `POST /run/resume` on the management port (`server/engine/src/web/index.ts`).
+- `GET /run/snapshot?username=<name>` on the management port: the player's save (base64) between two ticks, with the save profile, tick, playtime, total level and position. Checkpoints use it.
 - The engine's `/gateway` proxy honours `AGENT_PORT` instead of always using 7780 (`server/engine/src/web/websocket.ts`).
 - `BROWSER_VIEW_ONLY`: browser sockets (the ones that send an `Origin` header) become view-only clients (`NetworkPlayer.attachViewer`, `Player.writeClientState`, the view-only branch at the top of `World.processLogins`), and `/gateway` refuses connections. Each viewer has its own rsbuf build (`rsbuf.ViewBuild`) and loaded-zone set, so `updatePlayers`, `updateNpcs` and `updateZones` encode per socket. `/run/status` reports each player's `viewers`.
