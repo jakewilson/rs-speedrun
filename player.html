@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hiscores</title>
+<link rel="stylesheet" href="/rs.css">
+<style>
+/* one run's stats, laid out like rs-sdk's /hiscores/player/<name> page */
+body { background: #000; }
+.page { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 16px 0; }
+.frame { width: 600px; }
+.edge { display: flex; }
+.edge img { display: block; }
+.middle { background: url(/img/background2.jpg) repeat-y; padding: 22px 0 18px; display: flex; flex-direction: column; align-items: center; gap: 16px; }
+.titlebox { width: 350px; padding: 4px; text-align: center; }
+.titlebox b { display: block; }
+.titlebox .sub { color: var(--dim); font-size: 12px; }
+.tablebox { width: 400px; padding: 6px 8px; }
+#stats { width: 100%; }
+#stats th, #stats td { padding: 2px 4px; }
+#stats td { white-space: nowrap; }
+#stats tr.overall td { padding-bottom: 6px; }
+#stats a { color: var(--white); }
+td.lvl.max { color: var(--yellow); }
+.empty { text-align: center; color: var(--dim); padding: 30px 0; }
+.others { width: 400px; padding: 6px 8px; font-size: 12px; }
+@media (max-width: 620px) {
+    .frame { width: 100%; }
+    .edge { display: none; }
+    .titlebox, .tablebox, .others { width: calc(100% - 32px); }
+}
+</style>
+</head>
+<body>
+<div class="page"><div class="frame">
+    <div class="edge"><img src="/img/edge_a.jpg" width="100" height="43" alt=""><img src="/img/edge_c.jpg" width="400" height="42" alt=""><img src="/img/edge_d.jpg" width="100" height="43" alt=""></div>
+    <div class="middle">
+        <div class="boxe titlebox">
+            <b id="title">Hiscores</b>
+            <div class="sub" id="sub"></div>
+            <a href="/">Runs</a> | <a href="/hiscores">All Hiscores</a>
+        </div>
+        <div class="boxe tablebox">
+            <table id="stats">
+                <thead><tr><th>Skill</th><th class="num">Rank</th><th class="num">Level</th><th class="num">XP</th></tr></thead>
+                <tbody id="rows"><tr><td colspan="4" class="empty">Loading…</td></tr></tbody>
+            </table>
+        </div>
+        <div class="boxe others" id="others" hidden></div>
+    </div>
+    <div class="edge"><img src="/img/edge_g2.jpg" width="100" height="77" alt=""><img src="/img/edge_c.jpg" width="400" height="42" alt=""><img src="/img/edge_h2.jpg" width="100" height="77" alt=""></div>
+</div></div>
+<script>
+const fmt = n => n == null ? '–' : Number(n).toLocaleString();
+const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+function esc(s) { return String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]); }
+function when(ms) { return new Date(ms).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }); }
+
+const name = decodeURIComponent(location.pathname.split('/').pop());
+const run = new URLSearchParams(location.search).get('run');
+document.title = `Hiscores for ${name}`;
+document.getElementById('title').textContent = `Hiscores for ${name}`;
+
+function statusText(e) {
+    if (e.maxed) return 'Maxed';
+    if (e.reachedTarget) return `Hit ${fmt(e.target)}`;
+    if (e.idle) return 'Stopped idle';
+    return e.state === 'removed' ? 'Ended' : cap(e.state);
+}
+
+async function refresh() {
+    let res, p;
+    try {
+        res = await fetch(`/api/hiscores/player/${encodeURIComponent(name)}${run ? `?run=${run}` : ''}`);
+        p = await res.json();
+    } catch { return; }
+    const body = document.getElementById('rows');
+    if (!res.ok) {
+        body.innerHTML = `<tr><td colspan="4" class="empty">No hiscore for ${esc(name)}.</td></tr>`;
+        return;
+    }
+    document.getElementById('sub').textContent = `${statusText(p)} · ${fmt(p.playtimeTicks)} ticks · started ${when(p.createdAt)}`;
+    const overall = `<tr class="overall">
+        <td><a href="/hiscores">Overall</a></td>
+        <td class="num">${p.rank}</td>
+        <td class="num">${fmt(p.totalLevel)}</td>
+        <td class="num">${fmt(p.totalXp)}</td>
+    </tr>`;
+    const skills = p.skills.length
+        ? p.skills.map(s => `<tr>
+            <td><img class="skillicon" src="/img/skill/${esc(s.name)}.png" alt="">${esc(cap(s.name))}</td>
+            <td class="num">${s.rank}</td>
+            <td class="num lvl${s.level >= 99 ? ' max' : ''}">${s.level}</td>
+            <td class="num">${fmt(s.xp)}</td>
+        </tr>`).join('')
+        : '<tr><td colspan="4" class="empty">This run was recorded without per-skill stats.</td></tr>';
+    body.innerHTML = overall + skills;
+
+    // the same account name used for other runs
+    const others = document.getElementById('others');
+    others.hidden = p.otherRuns.length === 0;
+    others.innerHTML = 'Other runs as ' + esc(name) + ': ' + p.otherRuns
+        .map(o => `<a href="/hiscores/player/${encodeURIComponent(name)}?run=${o.createdAt}">${when(o.createdAt)}</a> (${fmt(o.totalLevel)})`)
+        .join(', ');
+}
+refresh();
+setInterval(refresh, 2000);
+</script>
+</body>
+</html>

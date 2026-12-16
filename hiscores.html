@@ -19,7 +19,8 @@ body { background: #000; }
 #scores { width: 100%; }
 #scores th, #scores td { padding: 2px 4px; }
 #scores td { white-space: nowrap; }
-tr.maxed .rank, tr.maxed .name { color: var(--yellow); }
+td.name a { color: var(--white); }
+tr.maxed .rank, tr.maxed .name, tr.maxed .name a { color: var(--yellow); }
 .empty { text-align: center; color: var(--dim); padding: 30px 0; }
 @media (max-width: 620px) {
     .frame { width: 100%; }
@@ -69,7 +70,7 @@ async function refresh() {
         const info = `World tick ${fmt(e.worldTick)} · ${e.tickRate} ms ticks · started ${when(e.createdAt)}`;
         return `<tr class="${e.maxed ? 'maxed' : ''}" title="${esc(info)}">
             <td class="num rank">${i + 1}</td>
-            <td class="name">${esc(e.account)}</td>
+            <td class="name"><a href="/hiscores/player/${encodeURIComponent(e.account)}?run=${e.createdAt}">${esc(e.account)}</a></td>
             <td class="num">${fmt(e.totalLevel)}</td>
             <td class="num">${fmt(e.playtimeTicks)}</td>
             <td>${status}</td>

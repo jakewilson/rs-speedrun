@@ -1018,6 +1018,7 @@ export interface HiscoreEntry {
     finishedAt: number | null;
     state: RunState | 'removed';
     tickRate: number;
+    stats?: { name: string; level: number; xp: number }[]; // runs recorded before 2026-12-16 or on older engines have none
 }
 
 function hiscoreKey(run: { id: string; createdAt: number }) {
@@ -1050,7 +1051,8 @@ function entryOf(run: Run): HiscoreEntry | null {
         target: run.last?.stopAtTotalLevel ?? (run.stopAtTotalLevel === 'max' ? (run.last?.maxTotalLevel ?? 1881) : Number(run.stopAtTotalLevel) || null),
         finishedAt: run.finished?.at ?? null,
         state: run.state,
-        tickRate: run.tickRate
+        tickRate: run.tickRate,
+        stats: p.stats?.map(({ name, level, xp }) => ({ name, level, xp }))
     };
 }
 
@@ -1077,6 +1079,36 @@ export function listHiscores() {
         if (a.maxed) return a.playtimeTicks - b.playtimeTicks;
         return b.totalLevel - a.totalLevel || a.playtimeTicks - b.playtimeTicks;
     });
+}
+
+// One run's hiscores page, like rs-sdk's /hiscores/player/<name>: every skill with its
+// rank among the runs that recorded skill stats (level, then XP, then fewer run ticks).
+// createdAt picks one run when an account name was used more than once; without it,
+// the latest run of that name.
+export function hiscorePlayer(account: string, createdAt?: number) {
+    const all = listHiscores();
+    const mine = all.filter(e => e.account === account && (createdAt == null || e.createdAt === createdAt));
+    if (mine.length === 0) return null;
+    const entry = mine.reduce((a, b) => (b.createdAt > a.createdAt ? b : a));
+    const withStats = all.filter(e => e.stats?.length);
+    const xpOf = (e: HiscoreEntry, name: string) => e.stats?.find(s => s.name === name);
+    const skills = (entry.stats ?? []).map(s => {
+        const better = withStats.filter(o => {
+            if (o === entry) return false;
+            const os = xpOf(o, s.name);
+            if (!os) return false;
+            return os.level !== s.level ? os.level > s.level : os.xp !== s.xp ? os.xp > s.xp : o.playtimeTicks < entry.playtimeTicks;
+        }).length;
+        return { ...s, rank: better + 1 };
+    });
+    return {
+        ...entry,
+        stats: undefined,
+        rank: all.indexOf(entry) + 1,
+        totalXp: entry.stats ? entry.stats.reduce((sum, s) => sum + s.xp, 0) : null,
+        skills,
+        otherRuns: all.filter(e => e.account === account && e !== entry).map(e => ({ createdAt: e.createdAt, totalLevel: e.totalLevel, playtimeTicks: e.playtimeTicks }))
+    };
 }
 
 // ---------------------------------------------------------------- views

@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { type CreateOptions, APP_PORT, RS_SDK, createCheckpoint, createRun, listCheckpoints, liveStatus, watchInfo, listHiscores, listRuns, loadRuns, pauseRun, readLog, removeRun, resumeRun, startWatchdog, stopRun, switchToBrowser, switchToHeadless } from './runs';
+import { type CreateOptions, APP_PORT, RS_SDK, createCheckpoint, createRun, listCheckpoints, liveStatus, watchInfo, hiscorePlayer, listHiscores, listRuns, loadRuns, pauseRun, readLog, removeRun, resumeRun, startWatchdog, stopRun, switchToBrowser, switchToHeadless } from './runs';
 import { type CreateBatchOptions, cancelBatch, createBatch, getBatch, listBatches, loadBatches, startBatchScheduler } from './batches';
 
 const PORT = APP_PORT;
@@ -54,7 +54,14 @@ Bun.serve({
     routes: {
         '/': () => new Response(Bun.file(path.join(import.meta.dir, 'index.html'))),
         '/hiscores': () => new Response(Bun.file(path.join(import.meta.dir, 'hiscores.html'))),
-        '/api/hiscores': () => Response.json(listHiscores()),
+        '/api/hiscores': () => Response.json(listHiscores().map(({ stats, ...e }) => e)),
+        '/hiscores/player/:name': () => new Response(Bun.file(path.join(import.meta.dir, 'player.html'))),
+        // ?run=<createdAt> picks one run of a reused account name
+        '/api/hiscores/player/:name': req => {
+            const run = new URL(req.url).searchParams.get('run');
+            const player = hiscorePlayer(decodeURIComponent(req.params.name), run ? Number(run) : undefined);
+            return player ? Response.json(player) : fail('no hiscore for that name', 404);
+        },
         '/rs.css': () => new Response(Bun.file(path.join(import.meta.dir, 'rs.css'))),
         // RS website images (skill icons, stone textures, hiscores frame) straight from rs-sdk
         '/img/*': req => {
