@@ -8,7 +8,7 @@ bun server.ts      # then open http://localhost:7790
 
 ## Setup
 
-rs-speedrun drives an rs-sdk checkout; it doesn't include the game. By default it uses `~/business/rs-sdk`. Set `RS_SDK_DIR` to use another one, and `RS_SPEEDRUN_PORT` to move the app off 7790.
+rs-speedrun drives an rs-sdk checkout; it doesn't include the game. By default it uses the `rs-sdk` folder next to this repo. Set `RS_SDK_DIR` to use another one, and `RS_SPEEDRUN_PORT` to move the app off 7790.
 
 That checkout needs:
 
@@ -95,7 +95,7 @@ To start from one, pick it under "Start from" (or pass `"checkpoint": "<run>/<la
 - stops itself when its script exits ("Stopped: script exited (code 0)"),
 - stays off the hiscores, since it started part way through.
 
-With maxkit, set the script to `<mine99 worktree>/bots/maxkit/speedrun.sh`. On a checkpoint run it replays that checkpoint's step (`supervisor.ts --only <step>`) and exits, and the step's ticks are in `bots/<run>/run/steps.jsonl`. On a new account it runs the whole plan.
+With maxkit, set the script to `<rs-sdk>/bots/maxkit/speedrun.sh` (or wherever your maxkit copy lives). On a checkpoint run it replays that checkpoint's step (`supervisor.ts --only <step>`) and exits, and the step's ticks are in `bots/<run>/run/steps.jsonl`. On a new account it runs the whole plan.
 
 What a checkpoint doesn't carry is world state: shop stock and prices, ground items and NPC positions start fresh. A step that buys from a shop the run already drained (Aubury's runes, Lowe's arrows) is cheaper from a checkpoint than in a full run.
 
@@ -111,6 +111,8 @@ bun replay.ts maxrun12/rc_earth -n 5 \
     --variant old=<kit A>/speedrun.sh --variant new=<kit B>/speedrun.sh
 bun replay.ts --show <batch id>        # bun replay.ts --cancel <batch id>
 ```
+
+Without `--script` or `--variant`, a batch runs `RS_SPEEDRUN_SCRIPT`, or `<rs-sdk>/bots/maxkit/speedrun.sh` when that isn't set.
 
 Options: `--parallel` (replays at once, default 2), `--limit` (stop each replay at this world tick and count it as failed), `--idle` (the idle stop, default 500 ticks), `--no-wait`, `--json`. The same is `POST /api/batches` with `{ checkpoint, script | variants: [{ label, script }], n, parallel, stopAfterTicks, idleStopTicks }`; `GET /api/batches[/<id>]` and `POST /api/batches/<id>/cancel`. The runs page lists batches under "Replay batches".
 

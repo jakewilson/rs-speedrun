@@ -7,10 +7,15 @@
 //
 // Without --script or --variant it replays maxkit's speedrun.sh, which reruns the checkpoint's step.
 // Two variants compare two versions of a script: --variant old=<kit A>/speedrun.sh --variant new=<kit B>/speedrun.sh.
+// The default script is RS_SPEEDRUN_SCRIPT, or bots/maxkit/speedrun.sh in the rs-sdk checkout
+// (RS_SDK_DIR, or rs-sdk next to this repo).
 // The app must be running (RS_SPEEDRUN_URL, default http://localhost:7790).
 
+import path from 'node:path';
+
 const API = process.env.RS_SPEEDRUN_URL ?? 'http://localhost:7790';
-const DEFAULT_SCRIPT = '/Users/jakewilson/business/rs-sdk/.claude/worktrees/mine99/bots/maxkit/speedrun.sh';
+const RS_SDK = path.resolve(process.env.RS_SDK_DIR ?? path.join(import.meta.dir, '..', 'rs-sdk'));
+const DEFAULT_SCRIPT = process.env.RS_SPEEDRUN_SCRIPT ?? path.join(RS_SDK, 'bots/maxkit/speedrun.sh');
 
 const args = process.argv.slice(2);
 const flag = (name: string) => args.includes(name);

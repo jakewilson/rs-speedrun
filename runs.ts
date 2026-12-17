@@ -7,12 +7,11 @@
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
-import os from 'node:os';
 import path from 'node:path';
 
-// The rs-sdk checkout that supplies the engine, gateway, clients and SDK. It needs the
-// engine changes in patches/rs-sdk-engine.patch.
-export const RS_SDK = path.resolve(process.env.RS_SDK_DIR ?? path.join(os.homedir(), 'business/rs-sdk'));
+// The rs-sdk checkout that supplies the engine, gateway, clients and SDK: RS_SDK_DIR, or
+// rs-sdk next to this repo. It needs the engine changes in patches/rs-sdk-engine.patch.
+export const RS_SDK = path.resolve(process.env.RS_SDK_DIR ?? path.join(import.meta.dir, '..', 'rs-sdk'));
 const ENGINE = path.join(RS_SDK, 'server/engine');
 const CONTENT = path.join(RS_SDK, 'server/content');
 const GATEWAY = path.join(RS_SDK, 'server/gateway');

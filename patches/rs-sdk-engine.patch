@@ -1,5 +1,5 @@
 From 4717f3f8186be91360f4814105f3d127a8bc444f Mon Sep 17 00:00:00 2001
-From: Jake Wilson <jake@jakewilson.org>
+From: rs-speedrun <noreply@example.com>
 Date: Mon, 14 Dec 2026 15:58:02 -0500
 Subject: [PATCH 1/7] Engine support for rs-speedrun: pause, run status, stop
  at total level
@@ -238,7 +238,7 @@ index be465bf..bd5a4d2 100644
              }),
              // rolling per-phase cycle timings over the last ~300 ticks
              '/tickstats': () => Response.json({ ...World.getTickStats(), web: getWebStats() }),
-+            // rs-speedrun (separate repo, ~/business/rs-speedrun): cheap per-second status poll and pause control
++            // rs-speedrun (separate repo): cheap per-second status poll and pause control
 +            '/run/status': () => Response.json(getRunStatus()),
 +            '/run/pause': {
 +                POST: () => {
@@ -273,7 +273,7 @@ index 14eaa00..cfd583d 100644
 
 
 From 6d0c6b1bffedc313976d180264d21207d68e0c4f Mon Sep 17 00:00:00 2001
-From: Jake Wilson <jake@jakewilson.org>
+From: rs-speedrun <noreply@example.com>
 Date: Mon, 14 Dec 2026 16:09:26 -0500
 Subject: [PATCH 2/7] rs-speedrun: per-skill stats in /run/status
 
@@ -324,7 +324,7 @@ index bd5a4d2..c4b020b 100644
 
 
 From 580e9b6b294067ef842ae8053d91df5dd040a77b Mon Sep 17 00:00:00 2001
-From: Jake Wilson <jake@jakewilson.org>
+From: rs-speedrun <noreply@example.com>
 Date: Mon, 14 Dec 2026 16:39:54 -0500
 Subject: [PATCH 3/7] rs-speedrun: view-only browser clients
  (BROWSER_VIEW_ONLY)
@@ -672,7 +672,7 @@ index cfd583d..c596c30 100644
 
 
 From fbfaca2c836d883112821003c858f483ed23d8b3 Mon Sep 17 00:00:00 2001
-From: Jake Wilson <jake@jakewilson.org>
+From: rs-speedrun <noreply@example.com>
 Date: Mon, 14 Dec 2026 17:18:18 -0500
 Subject: [PATCH 4/7] rs-speedrun: viewers get their own player, npc and zone
  tracking
@@ -1130,7 +1130,7 @@ index 94f7902..9edda50 100644
 
 
 From 1b7a900b279597d0d5468fc9bf5d3e20fa9c179d Mon Sep 17 00:00:00 2001
-From: Jake Wilson <jake@jakewilson.org>
+From: rs-speedrun <noreply@example.com>
 Date: Mon, 14 Dec 2026 22:51:53 -0500
 Subject: [PATCH 5/7] rs-speedrun: stop the server when the player idles
  (IDLE_STOP_TICKS)
@@ -1295,7 +1295,7 @@ index 9edda50..99cc9a7 100644
 
 
 From 34c7c02ef7e7db2609a7c3df12c40f5790f7d4ce Mon Sep 17 00:00:00 2001
-From: Jake Wilson <jake@jakewilson.org>
+From: rs-speedrun <noreply@example.com>
 Date: Mon, 14 Dec 2026 23:08:11 -0500
 Subject: [PATCH 6/7] rs-speedrun: GET /run/snapshot returns a player's save
  for checkpoints
@@ -1346,7 +1346,7 @@ index 99cc9a7..9917ae5 100644
 
 
 From 79da4dc26e4f6357837d8d5dfcb6c318f593f6a0 Mon Sep 17 00:00:00 2001
-From: Jake Wilson <jake@jakewilson.org>
+From: rs-speedrun <noreply@example.com>
 Date: Tue, 15 Dec 2026 17:14:07 -0500
 Subject: [PATCH 7/7] rs-speedrun: DISABLE_AUDIO engine flag and ?audio=0
  client param
