@@ -1,6 +1,8 @@
 runs/
 node_modules/
 .DS_Store
-.claude/
+.claude/*
+!.claude/settings.json
+!.claude/hooks/
 checkpoints/
 batches/
