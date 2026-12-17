@@ -6,6 +6,7 @@ import path from 'node:path';
 
 import { type CreateOptions, APP_PORT, RS_SDK, createCheckpoint, createRun, listCheckpoints, liveStatus, watchInfo, hiscorePlayer, listHiscores, listRuns, loadRuns, pauseRun, readLog, removeRun, resumeRun, startWatchdog, stopRun, switchToBrowser, switchToHeadless } from './runs';
 import { type CreateBatchOptions, cancelBatch, createBatch, getBatch, listBatches, loadBatches, startBatchScheduler } from './batches';
+import { findingsFor, findingsSummaries, startFindingsWatcher } from './findingswatch';
 
 const PORT = APP_PORT;
 
@@ -33,6 +34,7 @@ loadRuns();
 startWatchdog();
 loadBatches();
 startBatchScheduler();
+startFindingsWatcher();
 
 const actions: Record<string, (id: string) => Promise<unknown>> = {
     pause: pauseRun,
@@ -74,6 +76,17 @@ Bun.serve({
         '/api/runs/:id/watch': req => {
             try {
                 return Response.json(watchInfo(req.params.id));
+            } catch (err) {
+                return fail(err, 404);
+            }
+        },
+        // where a run lost ticks (findings.ts): a short summary per run, and the full report for one
+        '/api/findings': () => Response.json(findingsSummaries()),
+        '/api/runs/:id/findings': async req => {
+            try {
+                const text = new URL(req.url).searchParams.get('format') === 'text';
+                const r = await findingsFor(req.params.id, text ? 'text' : 'json');
+                return typeof r === 'string' ? new Response(r, { headers: { 'Content-Type': 'text/plain; charset=utf-8' } }) : Response.json(r);
             } catch (err) {
                 return fail(err, 404);
             }

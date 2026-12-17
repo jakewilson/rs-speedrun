@@ -753,7 +753,7 @@ export const CHECKPOINTS_DIR = path.join(import.meta.dir, 'checkpoints');
 // Step state worth carrying: markers and small state files. Logs and the sample and
 // decision streams belong to the run that wrote them.
 function isStateFile(dir: string, f: string) {
-    if (f.endsWith('.log') || f.endsWith('.jsonl') || f === 'status.json') return false;
+    if (f.endsWith('.log') || f.endsWith('.jsonl') || f === 'status.json' || f === 'findings.json') return false;
     const st = fs.statSync(path.join(dir, f));
     return st.isFile() && st.size <= 1_000_000;
 }

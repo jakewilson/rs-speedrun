@@ -122,6 +122,35 @@ The summary gives each variant's ok count and the median, mean, min, max and sta
 
 A copy of maxkit used as a variant has to sit two folders below an rs-sdk checkout (`bots/<copy>/`) so its `../../sdk` imports resolve; `speedrun.sh` and the supervisor run every script from their own folder.
 
+## Findings and alerts
+
+`findings.ts` reads a maxkit run folder (`samples.jsonl`, `steps.jsonl`, `decisions.jsonl`) and lists where the run lost ticks, each with an estimate, ranked:
+
+- `halt`, `death`, `overrun`: the supervisor gave up on a step, the player died, or the step still running is past 1.5 times its usual length. These are always alerted.
+- `fail`, `stall`: a try failed or stalled and the supervisor retried it.
+- `slow_step`: a finished step took 12% and 300 ticks or more over the median of the reference runs (by default the three most recent earlier runs that got through the plan; `--ref` picks others, `--ref none` skips it).
+- `idle`: no XP, movement, animation, inventory or dialog change, grouped by step, spot and the decision before it. Waiting on a gold rock to respawn shows up here.
+- `stuck`: 100 ticks or more with no XP or inventory change while moving inside an 8-tile box. The Al Kharid toll gate looked like this.
+- `slow_walk`: raw walks (`raw_walk` decisions) that took far longer than their path, grouped by target.
+- `detour`: a route that always covers much more ground than start to end. `reroute` and `slow_trip`: single trips slower than the same route's fast quartile, either walking farther (a misclick on the wrong side of a wall) or the same distance (a pause at a door, run energy).
+- `fail_burst`: the same failure over and over in one step (`alch_fail`, `wc_notree`, `pickpocket_result` "fail: stunned").
+
+```sh
+bun findings.ts ~/business/rs-sdk/bots/maxrun15/run            # ranked list, writes findings.json there
+bun findings.ts <run dir> --json --no-write
+bun findings.ts <run dir> --watch --notify                     # for runs outside the app (public server)
+```
+
+The manager does this by itself for every run with a script that didn't start from a checkpoint: about once a minute while it plays and once when it ends. The runs page shows each run's estimated ticks lost and its top finding under the state, with a "findings" tab in the run's detail pane. `GET /api/findings` has the summaries and `GET /api/runs/<name>/findings[?format=text]` the full report.
+
+Alerts go to `runs/alerts.jsonl`, one JSON object per line:
+
+- each new finding that is high severity or estimated at 1,000 ticks or more (`FINDINGS_NOTIFY_TICKS`), once per finding;
+- each finished step with its ticks and the reference median (`"kind": "step_done"`, severity `info`);
+- the run ending: finished (and whether it beat the best maxed run), stopped, errored or logged out idle, with its biggest loss.
+
+Problems and run ends also raise a macOS notification. `FINDINGS_NOTIFY=0` turns notifications off; `FINDINGS_NOTIFY_STEPS=1` adds one per finished step. To follow a run from a Claude session without polling, Monitor `tail -n0 -F runs/alerts.jsonl`. Runs that had already ended when the watcher first saw them are recorded without alerts (`runs/<name>/alerts-sent.json`).
+
 ## Stop and remove
 
 Stop shuts the engine down the normal way (it saves the player) and kills the rest. The row stays with its final ticks. Remove deletes `runs/<name>/` and the `<rs-sdk>/bots/<name>/bot.env` the manager wrote. Anything else a script saved in that folder stays.

@@ -28,6 +28,8 @@ main { max-width: 1180px; margin: 0 auto; padding: 24px 16px 40px; display: flex
 .acts { display: flex; gap: 6px; }
 .note { color: var(--orange); font-size: 12px; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
 .note.err { color: var(--red); }
+.findings { font-size: 12px; color: var(--dim); max-width: 300px; overflow: hidden; text-overflow: ellipsis; }
+.findings b { color: var(--red); }
 .empty { padding: 24px; text-align: center; color: var(--dim); cursor: default; }
 #detail[hidden] { display: none; }
 #detail .head { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; margin-bottom: 8px; }
@@ -80,6 +82,7 @@ pre { margin: 0; max-height: 420px; overflow: auto; background: #050505; border:
 const $ = s => document.querySelector(s);
 const fmt = n => n == null ? '–' : Number(n).toLocaleString();
 let runs = [];
+let findings = {}; // run id -> findings.ts summary (GET /api/findings)
 let selected = null;
 let logName = 'manager';
 const pending = new Set();
@@ -147,9 +150,11 @@ function render() {
               ? `<div class="note">Logged out for idling ${fmt(r.finished.idleTicks)} ticks</div>`
               : r.stopReason ? `<div class="note">Stopped: ${esc(r.stopReason)}</div>`
               : r.note ? `<div class="note">${esc(r.note)}</div>` : '';
+        const f = findings[r.id];
+        const lost = f && f.count ? `<div class="findings" title="${esc(f.top.map(t => `${t.severity} ${fmt(t.ticks)} ${t.kind} ${t.step}: ${t.title}`).join('\n'))}">${f.high ? `<b>${f.high} to look at</b> · ` : ''}~${fmt(f.lostTicks)} ticks lost · ${esc(f.top[0]?.step ?? '')}: ${esc(f.top[0]?.title ?? '')}</div>` : '';
         return `<tr data-id="${r.id}" class="${r.id === selected ? 'sel' : ''}">
             <td><div class="name">${esc(r.id)}</div><div class="sub">:${r.ports.web} · ${r.tickRate} ms</div>${r.checkpoint ? `<div class="sub">from ${esc(r.checkpoint)}</div>` : ''}</td>
-            <td><span class="st-${r.finished?.reason === 'idle' ? 'stopped' : r.state}">${stateLabel(r)}</span>${extra}</td>
+            <td><span class="st-${r.finished?.reason === 'idle' ? 'stopped' : r.state}">${stateLabel(r)}</span>${extra}${lost}</td>
             <td>${client}</td>
             <td class="num">${fmt(r.last?.tick)}</td>
             <td class="num tick">${fmt(p?.playtimeTicks)}</td>
@@ -170,18 +175,22 @@ function renderDetail() {
     $('#dName').textContent = r.id;
     const ports = `web ${r.ports.web} · management ${r.ports.management} · game ${r.ports.game} · gateway ${r.ports.gateway}`;
     $('#dInfo').textContent = `${ports}${r.script ? ' · script: ' + r.script : ''}`;
-    const names = ['manager', 'engine', 'gateway', 'lite', ...(r.script ? ['script'] : [])];
+    const names = [...(findings[r.id] ? ['findings'] : []), 'manager', 'engine', 'gateway', 'lite', ...(r.script ? ['script'] : [])];
     $('#dTabs').innerHTML = names.map(n => `<button class="btn small ${n === logName ? 'on' : ''}" data-log="${n}">${n}</button>`).join('');
 }
 
 async function refreshLog() {
     if (!selected) return;
-    const res = await fetch(`/api/runs/${selected}/log/${logName}`);
+    const res = await fetch(logName === 'findings' ? `/api/runs/${selected}/findings?format=text` : `/api/runs/${selected}/log/${logName}`);
     const text = res.ok ? await res.text() : '';
     const pre = $('#dLog');
     const atBottom = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 20;
     pre.textContent = text || '(empty)';
     if (atBottom) pre.scrollTop = pre.scrollHeight;
+}
+
+async function refreshFindings() {
+    try { findings = await (await fetch('/api/findings')).json(); } catch { /* manager restarting */ }
 }
 
 async function refresh() {
@@ -233,8 +242,9 @@ $('#batchRows').addEventListener('click', async e => {
     refreshBatches();
 });
 
-refresh();
+refreshFindings().then(refresh);
 refreshBatches();
+setInterval(refreshFindings, 5000);
 setInterval(refresh, 1000);
 setInterval(refreshBatches, 3000);
 setInterval(refreshLog, 2000);
