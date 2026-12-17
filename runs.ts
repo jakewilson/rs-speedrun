@@ -74,7 +74,7 @@ export interface Finished {
     idleTicks?: number;
 }
 
-export const DEFAULT_IDLE_STOP_TICKS = 1000;
+export const DEFAULT_IDLE_STOP_TICKS = 500;
 
 function stoppedIdle(f: Finished | null | undefined) {
     return f?.reason === 'idle';

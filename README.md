@@ -44,11 +44,11 @@ The ticks in `finished.json` are the tick the level was reached. Shutting down t
 
 ## Stopping when idle
 
-A run also stops if the player goes 1,000 ticks without doing anything. The engine counts a tick as active when it handles one of the player's action packets (walking, clicking an npc, loc, object or item, an interface button, a dialog, chat) or the player gains XP, so a bot that clicks a rock once and mines for a while stays active. The headless client's keepalive doesn't count, and neither does anything a watching browser sends. The count starts when the player logs in and stands still while the run is paused.
+A run also stops if the player goes 500 ticks without doing anything. The engine counts a tick as active when it handles one of the player's action packets (walking, clicking an npc, loc, object or item, an interface button, a dialog, chat) or the player gains XP, so a bot that clicks a rock once and mines for a while stays active. The headless client's keepalive doesn't count, and neither does anything a watching browser sends. The count starts when the player logs in and stands still while the run is paused.
 
 When it runs out, the engine writes `finished.json` with `"reason": "idle"` and `idleTicks`, saves the player and shuts down, the same way as the stop at max. The run list shows the run as "stopped idle" with a note saying the player was logged out for idling. A watch page that is open puts "Logged out for idling too long" over the login screen the client falls back to. On the hiscores it ranks like any unfinished run, by total level, and never counts as maxed or as hitting its target.
 
-Set another number in the "Stop if idle (ticks)" field, or 0 to never stop. Runs started before this have no idle stop.
+For another limit pass `idleStopTicks` to `POST /api/runs` (or `--idle` to a replay batch), or 0 to never stop. The limit is fixed when a run starts, so changing the default only affects new runs.
 
 ## Audio
 
@@ -112,7 +112,7 @@ bun replay.ts maxrun12/rc_earth -n 5 \
 bun replay.ts --show <batch id>        # bun replay.ts --cancel <batch id>
 ```
 
-Options: `--parallel` (replays at once, default 2), `--limit` (stop each replay at this world tick and count it as failed), `--idle` (the idle stop, default 1,000 ticks), `--no-wait`, `--json`. The same is `POST /api/batches` with `{ checkpoint, script | variants: [{ label, script }], n, parallel, stopAfterTicks, idleStopTicks }`; `GET /api/batches[/<id>]` and `POST /api/batches/<id>/cancel`. The runs page lists batches under "Replay batches".
+Options: `--parallel` (replays at once, default 2), `--limit` (stop each replay at this world tick and count it as failed), `--idle` (the idle stop, default 500 ticks), `--no-wait`, `--json`. The same is `POST /api/batches` with `{ checkpoint, script | variants: [{ label, script }], n, parallel, stopAfterTicks, idleStopTicks }`; `GET /api/batches[/<id>]` and `POST /api/batches/<id>/cancel`. The runs page lists batches under "Replay batches".
 
 Replays are queued in turns (a1, b1, a2, b2, ...) so the variants share the machine's load. Each is an ordinary checkpoint run named `r<batch><variant><n>`. When it stops, the batch keeps its manager and script logs, its `bots/<run>/run` folder and its result in `batches/<id>/<run>/`, then removes the run. `batch.json` holds all of it, so restarting the manager doesn't lose a batch.
 
