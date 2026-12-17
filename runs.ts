@@ -10,7 +10,8 @@ import net from 'node:net';
 import path from 'node:path';
 
 // The rs-sdk checkout that supplies the engine, gateway, clients and SDK: RS_SDK_DIR, or
-// rs-sdk next to this repo. It needs the engine changes in patches/rs-sdk-engine.patch.
+// rs-sdk next to this repo. It needs the engine changes on the
+// rs-speedrun branch of github.com/jakewilson/rs-sdk.
 export const RS_SDK = path.resolve(process.env.RS_SDK_DIR ?? path.join(import.meta.dir, '..', 'rs-sdk'));
 const ENGINE = path.join(RS_SDK, 'server/engine');
 const CONTENT = path.join(RS_SDK, 'server/content');

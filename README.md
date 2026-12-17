@@ -10,11 +10,16 @@ bun server.ts      # then open http://localhost:7790
 
 rs-speedrun drives an rs-sdk checkout; it doesn't include the game. By default it uses the `rs-sdk` folder next to this repo. Set `RS_SDK_DIR` to use another one, and `RS_SPEEDRUN_PORT` to move the app off 7790.
 
-That checkout needs:
+It needs the engine changes listed below (pause, run status, stop at total level, no audio and more). They live on the `rs-speedrun` branch of [jakewilson/rs-sdk](https://github.com/jakewilson/rs-sdk/tree/rs-speedrun), a fork of [MaxBittker/rs-sdk](https://github.com/MaxBittker/rs-sdk) with those commits on top of upstream's `main`:
 
-- The engine changes in `patches/rs-sdk-engine.patch` (pause, run status, stop at total level, no audio). Apply them with `git -C <rs-sdk> am patches/rs-sdk-engine.patch`.
+```sh
+git clone -b rs-speedrun https://github.com/jakewilson/rs-sdk.git   # next to this repo
+```
+
+To add them to a checkout you already have, fetch that branch and merge or cherry-pick it. The checkout also needs:
+
 - `bun install` in `server/engine`, `server/gateway` and `server/webclient`.
-- A built engine cache (start the engine once: `cd server/engine && bun run start`) and a built browser client (`cd server/webclient && bun run build`).
+- A built engine cache (start the engine once: `cd server/engine && bun run start`) and a built browser client (`cd server/webclient && bun run build`). If the cache build stops on a checksum mismatch, set `BUILD_VERIFY=false` in `server/engine/.env`.
 
 The app checks all of this at startup and says what's missing.
 
@@ -70,7 +75,7 @@ The browser itself costs wall-clock time on a busy machine. At 20 ms ticks the e
 
 Runs started before this (maxrun7 and older) have no view-only support in their engine, so Watch there still hands the session to the browser by takeover. That costs a few seconds of ticks with no script control.
 
-The watch page is `http://localhost:7790/watch/<name>`: the game client in a frame, with a stats panel beside it that updates every 0.6s. It shows player ticks, world tick and ticks/s, total level against 1,881 with the XP left to max, and each skill's level (with any boost or drain), XP and progress to 99. XP uses rs-sdk's faster curve, where 99 is 998,458 XP. Per-skill stats need the engine's `/run/status` from patch 2 in `patches/rs-sdk-engine.patch`; runs on an older engine show the totals only.
+The watch page is `http://localhost:7790/watch/<name>`: the game client in a frame, with a stats panel beside it that updates every 0.6s. It shows player ticks, world tick and ticks/s, total level against 1,881 with the XP left to max, and each skill's level (with any boost or drain), XP and progress to 99. XP uses rs-sdk's faster curve, where 99 is 998,458 XP. Per-skill stats need the per-skill `/run/status` from the `rs-speedrun` branch; runs on an older engine show the totals only.
 
 ## Pause
 
@@ -130,7 +135,7 @@ Stop shuts the engine down the normal way (it saves the player) and kills the re
 
 ## Engine changes this relies on
 
-All in `patches/rs-sdk-engine.patch`:
+All on the `rs-speedrun` branch of [jakewilson/rs-sdk](https://github.com/jakewilson/rs-sdk/tree/rs-speedrun):
 
 - `World.paused` and the paused cycle in `server/engine/src/engine/World.ts`.
 - `STOP_AT_TOTAL_LEVEL` (`max` or a number; unset means off, so the shared server never stops itself) and `World.checkStopAtTotalLevel`, which runs at the end of every tick.

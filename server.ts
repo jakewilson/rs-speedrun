@@ -25,7 +25,7 @@ for (const [file, problem] of required) {
 const engineEnvSource = fs.readFileSync(path.join(RS_SDK, 'server/engine/src/util/Environment.ts'), 'utf8');
 const missing = ['STOP_AT_TOTAL_LEVEL', 'BROWSER_VIEW_ONLY', 'IDLE_STOP_TICKS', 'DISABLE_AUDIO'].filter(name => !engineEnvSource.includes(name));
 if (missing.length > 0) {
-    console.error(`rs-speedrun: ${RS_SDK} is missing engine changes (${missing.join(', ')}); apply the commits it lacks from ${path.join(import.meta.dir, 'patches/rs-sdk-engine.patch')} with git -C ${RS_SDK} am`);
+    console.error(`rs-speedrun: ${RS_SDK} is missing engine changes (${missing.join(', ')}); use the rs-speedrun branch of https://github.com/jakewilson/rs-sdk (see Setup in the README)`);
     process.exit(1);
 }
 
