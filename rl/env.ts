@@ -517,6 +517,7 @@ export async function createEnv(options: { rates?: number[]; target?: number; sh
         get rows() {
             return rows;
         },
+        obs,
         world,
         engine
     };
