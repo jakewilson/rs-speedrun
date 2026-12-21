@@ -30,7 +30,9 @@ GOALS = {"woodcutting": 8, "thieving": 17, "fishing": 10, "attack": 0}
 NAMES = list(GOALS)
 XP99 = 998_458
 ENTITIES = 320
-DISCOUNT = np.array([0.9995, 0.995])  # per tick: XP, curiosity
+# Per tick: XP, curiosity. 0.997 looks about 330 ticks ahead. At 0.9995 one wasted tick was
+# lost in the value network's error, and the model spent a fifth of its time swapping weapons.
+DISCOUNT = np.array([0.997, 0.995])
 
 
 def collate(frames: list[Frame], goals, device="cpu"):
@@ -67,6 +69,11 @@ def level_of(frame: Frame, stat: int) -> int:
     return round(float(frame.self[19 + order.index(stat)]) * 99)
 
 
+def carrying(frame: Frame) -> int:
+    """how many different items the player holds"""
+    return len(set(frame.ids[frame.ids[:, 0] == 4, 1].tolist()))
+
+
 class Archive:
     """Saves the model made, by what is special about them. Keeps the quickest way to each."""
 
@@ -87,6 +94,10 @@ class Archive:
         if len(self.found) >= 4000:
             self.found.pop(max(self.found, key=lambda k: self.found[k]["visits"]))
         self.found[key] = entry
+
+    def better(self, key, items):
+        """the same place or thing, reached with more kinds of items to try there"""
+        return key & 15 in (0, 5) and key in self.found and items > self.found[key].get("items", 0)
 
     def start(self, goal, counts):
         """an entry to practise from (none: a new account), and for how many ticks at most"""
@@ -151,6 +162,7 @@ def main():
     ap.add_argument("--steps", type=int, default=600, help="decisions per worker per update")
     ap.add_argument("--episode", type=int, default=1500, help="ticks before a new start is picked")
     ap.add_argument("--goals", default=",".join(NAMES))
+    ap.add_argument("--entropy", type=float, default=0.003)
     ap.add_argument("--device", default="mps" if torch.backends.mps.is_available() else "cpu")
     ap.add_argument("--save-every", type=float, default=120, help="seconds")
     ap.add_argument("--forget-finds", action="store_true", help="with --resume: start the list of discoveries over")
@@ -247,12 +259,16 @@ def main():
                     level = level_of(f, GOALS[NAMES[g]])
                     if level > level_of(s.frame, GOALS[NAMES[g]]) and here < archive.level[g].get(level, {"ticks": 1 << 60})["ticks"]:
                         raised.append((g, level))
-                if first or raised:
-                    entry = {"save": s.game.save(), "ticks": here, "visits": 0, "parent": s.parent, "seed": s.seed,
+                items = carrying(f)
+                richer = [k for k in f.novel.tolist() if archive.better(k, items)]
+                if first or raised or richer:
+                    entry = {"save": s.game.save(), "ticks": here, "visits": 0, "items": items, "parent": s.parent, "seed": s.seed,
                              "actions": np.array(s.actions, np.int16), "xp": 0.0}
                     for k in f.novel.tolist():
                         if counts[k] == 1:
                             archive.add_found(k, entry)
+                    for k in richer:
+                        archive.found[k] = {**entry, "visits": archive.found[k]["visits"] // 2}
                     for g, level in raised:
                         archive.add_level(g, level, {**entry, "xp": float(min(XP99, f.xp[GOALS[NAMES[g]]]))})
                 finished = f.xp[stat] >= XP99
@@ -296,7 +312,8 @@ def main():
         for g in goals:  # each skill on its own scale, or the richest one drowns the others
             if (of == g).any():
                 advs[of == g] = (advs[of == g] - advs[of == g].mean(0)) / (advs[of == g].std(0) + 1e-3)
-        advs = advs @ np.array([1, 0.4], np.float32)
+        curious = np.array([0.1 if archive.level[g] else 1.0 for g in of], np.float32)
+        advs = advs[:, 0] + curious * advs[:, 1]
 
         # its own best runs, played back when a better one turned up
         for g in goals:
@@ -315,7 +332,7 @@ def main():
             if shown[g][1]:
                 demos.append(shown[g][1])
 
-        entropy_w = 0.01
+        entropy_w = a.entropy
         stats = []
         imitation = []
         stop = False
