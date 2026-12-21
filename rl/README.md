@@ -1,6 +1,6 @@
 # Training environment
 
-The rs-sdk game engine in one process with one player: no server, client, sockets or waiting. This is phase 1 of [the plan](../docs/rl-plan.md). There is no learner here yet.
+The rs-sdk game engine in one process with one player: no server, client, sockets or waiting. This is phase 1 of [the plan](../docs/rl-plan.md). The learner for phase 2 is under [Training](#training).
 
 ```ts
 import { createEnv } from './env.ts';
@@ -48,3 +48,13 @@ Four processes on an M2 play random legal actions at 31,500 ticks/s together. Th
 | Speed, crashes | `bun rl/random-play.ts <save or -> <seed> <seconds>` |
 
 `rl/record-set.ts` makes the recordings. It plays scripted steps on real stock engines through the real client, with `rl/record.ts` preloaded to log each packet and the player's state every tick. Recordings aren't in git. Replays run without the npc and shop shortcuts, which `skip` and `shops` compare with the stock code. Run all of them after updating rs-sdk: `processCleanup` in `rl/world.ts` copies engine logic and has to follow it.
+
+## Training
+
+```sh
+python3.13 -m venv rl/.venv && rl/.venv/bin/pip install torch numpy
+rl/.venv/bin/python rl/train.py rl/out/<name> --hours 3       # add --resume to go on from rl/out/<name>/latest.pt
+rl/.venv/bin/python rl/evaluate.py rl/out/<name>/net.pt        # from new accounts, nothing but the network
+```
+
+`train.py` runs five game processes for PPO (`worker.ts`, driven through `game.py`), two random explorers and one process that replays saved runs, all at lower priority, with the network update on the Mac's GPU. It uses about 6 GB. Every update adds a line to `log.jsonl`. The reward is XP in the skill it is told to train, divided by its own best XP per tick so far, plus a small bonus for seeing or trying something new. Phase 2 in the plan says what it learned and what is left.

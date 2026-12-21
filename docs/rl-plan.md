@@ -144,6 +144,28 @@ Pass when, from a new account and without scripts, it gets 99 in Woodcutting, Th
 
 This is the cheapest test of whether the network and the engine work together, and it shows whether the M2 is enough.
 
+Status on 2026-12-21, after about 4 hours of training on the M2 (7.5 million ticks of learning play and 31 million of random exploring): not passed. One network, told which skill to train, gets these levels in 8,000 ticks from a new account with nothing scripted:
+
+| Skill | Levels in three tries | XP per tick | Needed for the gate |
+|---|---|---|---|
+| Woodcutting | 88, 87, 88 | 56 to 59 | 129 |
+| Thieving | 86, 86, 86 | 52 to 54 | 243 |
+| Attack | 71, 59, 61 | 8 to 19 | any |
+| Fishing | 13, 1, 22 | under 1 | 162 |
+
+It found by itself how to skip the tutorial, drop full inventories, pickpocket, and fish with a net at Draynor. What held it back, and what fixed it:
+
+- A charge per tick made walking into walls look good while the value network was young. Removed: episodes have a fixed length, so XP alone rewards speed.
+- With rewards counted 2,000 ticks ahead, one wasted tick was lost in the value network's error and it spent a fifth of its time swapping weapons. Counting about 330 ticks ahead (a discount of 0.997 per tick) fixed most of it.
+- The tutorial exit and the first fishing XP are a few exact clicks that random play rarely makes. Each save keeps the seed and clicks that led to it, so the best run to each level replays exactly and is imitated while it beats what the network expects. Imitation must not train the value network, or it stops after a few updates.
+- A skill with no XP yet learned to do nothing and never left the tutorial. Two explorer processes now play at random from the rarest finds beside the training, playing about four times as many ticks as the learner, and a skill joins training once they have earned its first XP.
+
+Still open:
+
+- It trains where XP first came and stays there: normal trees by Lumbridge at Woodcutting 88, the women by the castle at Thieving 86. Starting a third of practice after a long random walk helped Woodcutting a little and Thieving not at all. Next to try: reward by the XP rate a place could give at the player's level, measured by the explorers, so going somewhere better shows up in the reward.
+- Learning is the bottleneck: about 600 ticks a second of learning play, two thirds of the time spent on the network update. Playing during the update would add about half again. A rented GPU is the larger step.
+- Imitating its fastest stretches of play, besides its best runs, copied the waste in them and set every skill back. Removed.
+
 ### Phase 3: discovery
 
 Pass when it has found a way to gain XP in all 19 skills and has finished 5 quests on its own.
