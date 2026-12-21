@@ -16,6 +16,7 @@ import argparse
 import json
 import math
 import random
+import threading
 import time
 from collections import defaultdict, deque
 from pathlib import Path
@@ -120,6 +121,45 @@ class Archive:
         entry["visits"] += 1
         return entry, None
 
+    def record(self, seat, f, goals, counts):
+        """after a step from seat.frame to f: count what is new, and save the game if it is worth returning to"""
+        novel = f.novel.tolist()
+        first = []
+        for k in novel:
+            counts[k] += 1
+            if counts[k] == 1:
+                first.append(k)
+        here = seat.before + seat.ticks
+        # XP counts for its skill whichever skill was being trained
+        raised = []
+        for g in goals:
+            level = level_of(f, GOALS[NAMES[g]])
+            if level > level_of(seat.frame, GOALS[NAMES[g]]) and here < self.level[g].get(level, {"ticks": 1 << 60})["ticks"]:
+                raised.append((g, level))
+        items = carrying(f)
+        richer = [k for k in novel if self.better(k, items)]
+        if not (first or raised or richer):
+            return
+        entry = {"save": seat.game.save(), "ticks": here, "visits": 0, "items": items, "parent": seat.parent, "seed": seat.seed,
+                 "actions": np.array(seat.actions, np.int16), "xp": 0.0}
+        for k in first:
+            self.add_found(k, entry)
+        for k in richer:
+            self.found[k] = {**entry, "visits": self.found[k]["visits"] // 2}
+        for g, level in raised:
+            self.add_level(g, level, {**entry, "xp": float(min(XP99, f.xp[GOALS[NAMES[g]]]))})
+
+    def explore(self, counts):
+        """a find for an explorer to go on from"""
+        kinds = sorted({min(k & 15, 6) for k in self.found})
+        if not kinds or random.random() < 0.05:
+            return None
+        kind = random.choice(kinds)
+        keys = [k for k in self.found if min(k & 15, 6) == kind]
+        entry = self.found[min(random.sample(keys, min(12, len(keys))), key=lambda k: counts[k] + 3 * self.found[k]["visits"])]
+        entry["visits"] += 1
+        return entry
+
     def best(self, goal):
         """the run from a new account with the most XP for its length"""
         levels = self.level[goal]
@@ -154,10 +194,39 @@ class Seat:
         self.steps = []
 
 
+def explorer(archive, counts, goals, lock, stop, tally):
+    """Plays at random from what has been found so far, beside the training. It finds the first
+    XP of a skill, which training cannot start without."""
+    seat = Seat(Game(nice=15))
+    seat.game.hello()
+    while not stop.is_set():
+        with lock:
+            seat.parent = archive.explore(counts)
+        seat.before = seat.parent["ticks"] if seat.parent else 0
+        seat.seed = random.randrange(1 << 30)
+        seat.actions = []
+        seat.ticks = 0
+        seat.game.reset(seat.seed, seat.parent["save"] if seat.parent else None)
+        seat.frame = seat.game.frame()
+        while seat.ticks < (600 if seat.parent else 3000) and not stop.is_set():
+            f = seat.frame
+            action = int(random.choice(np.concatenate([np.flatnonzero(f.verbs.reshape(-1)), ENTITIES * 8 + np.flatnonzero(f.globals)])))
+            seat.game.step(action)
+            f = seat.game.frame()
+            seat.actions.append(action)
+            seat.ticks += f.ticks
+            tally[0] += f.ticks
+            with lock:
+                archive.record(seat, f, goals, counts)
+            seat.frame = f
+    seat.game.close()
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("out", type=Path)
     ap.add_argument("--workers", type=int, default=5)
+    ap.add_argument("--explorers", type=int, default=2, help="processes that play at random from past finds")
     ap.add_argument("--hours", type=float, default=8)
     ap.add_argument("--steps", type=int, default=600, help="decisions per worker per update")
     ap.add_argument("--episode", type=int, default=1500, help="ticks before a new start is picked")
@@ -203,9 +272,11 @@ def main():
 
     def begin(seat):
         nonlocal turn
-        seat.goal = goals[turn % len(goals)]
+        ready = [g for g in goals if archive.level[g]] or goals  # the others wait for an explorer
+        seat.goal = ready[turn % len(ready)]
         turn += 1
-        seat.parent, limit = archive.start(seat.goal, counts)
+        with lock:
+            seat.parent, limit = archive.start(seat.goal, counts)
         seat.limit = limit or a.episode
         seat.before = seat.parent["ticks"] if seat.parent else 0
         seat.seed = seeds.randrange(1 << 30)
@@ -216,6 +287,10 @@ def main():
         seat.xp0 = min(XP99, seat.frame.xp[GOALS[NAMES[seat.goal]]])
         seat.fresh = seat.parent is None
 
+    lock, stop_exploring, explored = threading.Lock(), threading.Event(), [0]
+    explorers = [threading.Thread(target=explorer, args=(archive, counts, goals, lock, stop_exploring, explored), daemon=True) for _ in range(a.explorers)]
+    for t in explorers:
+        t.start()
     for s in seats:
         begin(s)
     began = time.time()
@@ -246,31 +321,9 @@ def main():
                 s.actions.append(to_env_action(int(action[i]), rows))
                 s.ticks += f.ticks
                 total_ticks += f.ticks
-                first = False
-                bonus = 0.0
-                for k in f.novel.tolist():
-                    counts[k] += 1
-                    first |= counts[k] == 1
-                    bonus += 1 / math.sqrt(counts[k])
-                here = s.before + s.ticks
-                # XP counts for its skill whichever skill was being trained
-                raised = []
-                for g in goals:
-                    level = level_of(f, GOALS[NAMES[g]])
-                    if level > level_of(s.frame, GOALS[NAMES[g]]) and here < archive.level[g].get(level, {"ticks": 1 << 60})["ticks"]:
-                        raised.append((g, level))
-                items = carrying(f)
-                richer = [k for k in f.novel.tolist() if archive.better(k, items)]
-                if first or raised or richer:
-                    entry = {"save": s.game.save(), "ticks": here, "visits": 0, "items": items, "parent": s.parent, "seed": s.seed,
-                             "actions": np.array(s.actions, np.int16), "xp": 0.0}
-                    for k in f.novel.tolist():
-                        if counts[k] == 1:
-                            archive.add_found(k, entry)
-                    for k in richer:
-                        archive.found[k] = {**entry, "visits": archive.found[k]["visits"] // 2}
-                    for g, level in raised:
-                        archive.add_level(g, level, {**entry, "xp": float(min(XP99, f.xp[GOALS[NAMES[g]]]))})
+                bonus = sum(1 / math.sqrt(counts[k] + 1) for k in f.novel.tolist())
+                with lock:
+                    archive.record(s, f, goals, counts)
                 finished = f.xp[stat] >= XP99
                 over = finished or s.ticks >= s.limit
                 step = {"frame": s.frame, "goal": s.goal, "action": to_env_action(int(action[i]), rows), "logp": float(logp[i]),
@@ -317,7 +370,8 @@ def main():
 
         # its own best runs, played back when a better one turned up
         for g in goals:
-            entry = archive.best(g)
+            with lock:
+                entry = archive.best(g)
             if entry and entry is not shown[g][0] and update % 5 == g % 5:
                 steps, xp = play_back(tape, entry, g)
                 if abs(xp - entry["xp"]) > 1:
@@ -391,7 +445,7 @@ def main():
         row = {"update": update, "hours": round((time.time() - began) / 3600, 3), "decisions": decisions, "ticks": total_ticks,
                "ticks_per_s": round(sum(d["ticks"] for d in data) / (t2 - t0)), "play_s": round(t1 - t0, 1), "learn_s": round(t2 - t1, 1),
                "entropy": round(np.mean([s[2] for s in stats]), 3), "kl": round(np.mean([s[3] for s in stats]), 4), "critic": round(np.mean([s[1] for s in stats]), 3),
-               "scale": [[round(x, 2) for x in s] for s in scale], "seen": len(counts), "found": len(archive.found),
+               "scale": [[round(x, 2) for x in s] for s in scale], "explored": explored[0], "seen": len(counts), "found": len(archive.found),
                "lr": round(opt.param_groups[0]["lr"], 5), "imitate": round(float(np.mean(imitation)), 3) if imitation else None, "tape_mismatch": mismatches}
         for g in goals:
             lv = archive.level[g]
@@ -404,13 +458,17 @@ def main():
             last_save = time.time()
             state = {"net": learner.state_dict(), "opt": opt.state_dict(), "archive": archive, "rate": rate, "scale": scale, "update": update,
                      "decisions": decisions, "ticks": total_ticks, "counts": dict(counts)}
-            torch.save(state, a.out / "latest.tmp")
+            with lock:
+                torch.save(state, a.out / "latest.tmp")
             (a.out / "latest.tmp").rename(a.out / "latest.pt")
             torch.save({"net": state["net"], "goals": NAMES, "update": update}, a.out / "net.tmp")
             (a.out / "net.tmp").rename(a.out / "net.pt")
     for s in seats:
         s.game.close()
     tape.close()
+    stop_exploring.set()
+    for t in explorers:
+        t.join()
 
 
 def nn_huber(value, target):
