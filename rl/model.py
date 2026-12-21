@@ -28,7 +28,7 @@ class Policy(nn.Module):
         self.steer = nn.Linear(32, width * 2)  # the goal scales each row's features
         self.verbs = nn.Sequential(nn.Linear(width * 2, width), nn.GELU(), nn.Linear(width, VERBS))
         self.globals = nn.Linear(width, 64)
-        self.value = nn.Sequential(nn.Linear(width * 3, width), nn.GELU(), nn.Linear(width, 1))
+        self.value = nn.Sequential(nn.Linear(width * 3, width), nn.GELU(), nn.Linear(width, 2))  # XP to come, curiosity to come
         # what a thing is and which skill to train have to outweigh the plain numbers beside them
         nn.init.normal_(self.types.weight, std=0.5)
         nn.init.normal_(self.goal.weight, std=1.0)
@@ -40,7 +40,7 @@ class Policy(nn.Module):
             nn.init.zeros_(layer.bias)
 
     def forward(self, b):
-        """b: dict of tensors, see train.py `collate`. Returns masked logits (rows*8 + 64) and value."""
+        """b: dict of tensors, see train.py `collate`. Returns masked logits (rows*8 + 64) and the two values."""
         n, rows = b["ids"].shape[:2]
         si = b["self_ids"]
         me = self.me(torch.cat([
@@ -66,4 +66,4 @@ class Policy(nn.Module):
         verbs = self.verbs(torch.cat([row, context.unsqueeze(1).expand(n, rows, -1)], -1))
         logits = torch.cat([verbs.flatten(1), self.globals(context)], 1)
         logits = logits.masked_fill(b["mask"] == 0, -1e9)
-        return logits, self.value(everything).squeeze(-1)
+        return logits, self.value(everything)

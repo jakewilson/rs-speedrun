@@ -29,10 +29,10 @@ function write(buf: Uint8Array): void {
 const env = await createEnv({ target: Infinity });
 
 // Things worth noticing, as 32-bit keys: a place, an item, a skill level, a game variable's
-// value. Each counts once per episode. The trainer counts them over its whole life.
+// value, a kind of thing in view, an option tried on a kind of thing. Each counts once per episode. The trainer counts them over its whole life.
 let seen = new Set<number>();
 const key = (kind: number, a: number, b = 0) => (Math.imul(Math.imul(kind + 1, 0x9e3779b1) ^ a, 0x85ebca6b) ^ Math.imul(b + 1, 0xc2b2ae35)) | 0;
-function notice(vars: number[]): number[] {
+function notice(vars: number[], tried: number): number[] {
     const p = env.player;
     const found: number[] = [];
     const add = (k: number) => {
@@ -46,13 +46,16 @@ function notice(vars: number[]): number[] {
     for (const id of vars) add(key(3, id, p.vars[id]));
     if (p.modalMain !== -1) add(key(4, p.modalMain));
     if (p.modalChat !== -1) add(key(4, p.modalChat));
+    if (tried) add(tried);
+    const ids = env.obs.ids;
+    for (let row = 0; row < env.rows.length; row++) add(key(5, ids[row * ENTITY_IDS], ids[row * ENTITY_IDS + 1]));
     return found;
 }
 
-function frame(ticks: number, flags: number, vars: number[]): void {
+function frame(ticks: number, flags: number, vars: number[], tried = 0): void {
     const { obs, player } = { obs: env.obs, player: env.player };
     const rows = env.rows.length;
-    const novel = notice(vars);
+    const novel = notice(vars, tried);
     const parts = [
         Int32Array.of(rows, ticks, flags, novel.length),
         Float64Array.from(player.stats, (v: number) => v / 10),
@@ -75,8 +78,10 @@ while (true) {
     const length = command.readInt32LE(8);
     const body = length ? read(length) : null;
     if (kind === 0) {
+        const row = (value / VERBS) | 0;
+        const tried = row < ENTITIES ? key(6 + (value % VERBS), env.obs.ids[row * ENTITY_IDS], env.obs.ids[row * ENTITY_IDS + 1]) : 0;
         const { ticks, info } = env.step(value);
-        frame(ticks, (info.died ? 1 : 0) | (info.accepted ? 2 : 0), info.varsChanged);
+        frame(ticks, (info.died ? 1 : 0) | (info.accepted ? 2 : 0), info.varsChanged, info.accepted ? tried : 0);
     } else if (kind === 1) {
         seen = new Set();
         env.reset(body ? new Uint8Array(body) : null, value);

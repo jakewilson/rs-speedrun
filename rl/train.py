@@ -30,6 +30,7 @@ GOALS = {"woodcutting": 8, "thieving": 17, "fishing": 10, "attack": 0}
 NAMES = list(GOALS)
 XP99 = 998_458
 ENTITIES = 320
+DISCOUNT = np.array([0.9995, 0.995])  # per tick: XP, curiosity
 
 
 def collate(frames: list[Frame], goals, device="cpu"):
@@ -79,7 +80,7 @@ class Archive:
             self.level[goal][level] = entry
 
     def add_found(self, key, entry):
-        if len(self.found) >= 2000:
+        if len(self.found) >= 4000:
             self.found.pop(max(self.found, key=lambda k: self.found[k]["visits"]))
         self.found[key] = entry
 
@@ -153,7 +154,7 @@ def main():
     archive = Archive()
     counts = defaultdict(int)
     rate = [1.0] * len(NAMES)  # best xp per tick measured, per goal; frozen within an update
-    scale = [1.0] * len(NAMES)  # running size of returns
+    scale = [[1.0, 1.0] for _ in NAMES]  # running size of returns: XP, curiosity
     update = decisions = total_ticks = 0
     if a.resume:
         s = torch.load(a.out / "latest.pt", weights_only=False)
@@ -223,25 +224,30 @@ def main():
                     counts[k] += 1
                     first |= counts[k] == 1
                     bonus += 1 / math.sqrt(counts[k])
-                level, was = level_of(f, stat), level_of(s.frame, stat)
                 here = s.before + s.ticks
-                if first or (level > was and here < archive.level[s.goal].get(level, {"ticks": 1 << 60})["ticks"]):
+                # XP counts for its skill whichever skill was being trained
+                raised = []
+                for g in goals:
+                    level = level_of(f, GOALS[NAMES[g]])
+                    if level > level_of(s.frame, GOALS[NAMES[g]]) and here < archive.level[g].get(level, {"ticks": 1 << 60})["ticks"]:
+                        raised.append((g, level))
+                if first or raised:
                     entry = {"save": s.game.save(), "ticks": here, "visits": 0, "parent": s.parent, "seed": s.seed,
-                             "actions": np.array(s.actions, np.int16), "xp": float(min(XP99, f.xp[stat]))}
+                             "actions": np.array(s.actions, np.int16), "xp": 0.0}
                     if first:
                         archive.add_found(int(f.novel[0]), entry)
-                    if level > was:
-                        archive.add_level(s.goal, level, entry)
+                    for g, level in raised:
+                        archive.add_level(g, level, {**entry, "xp": float(min(XP99, f.xp[GOALS[NAMES[g]]]))})
                 finished = f.xp[stat] >= XP99
                 over = finished or s.ticks >= a.episode
                 step = {"frame": s.frame, "goal": s.goal, "action": to_env_action(int(action[i]), rows), "logp": float(logp[i]),
-                        "value": float(value[i]) * scale[s.goal], "reward": r + 0.05 * min(bonus, 4), "ticks": f.ticks, "end": over, "next": None}
+                        "value": value[i].numpy() * scale[s.goal], "reward": np.array([r, min(bonus, 4)]), "ticks": f.ticks, "end": over, "next": None}
                 s.steps.append(step)
                 s.frame = f
                 if over:
                     if not finished:
                         with torch.no_grad():
-                            step["next"] = float(net(collate([f], [s.goal]))[1][0]) * scale[s.goal]
+                            step["next"] = net(collate([f], [s.goal]))[1][0].numpy() * scale[s.goal]
                     recent[s.goal].append(((min(XP99, f.xp[stat]) - s.xp0) / max(1, s.ticks), s.fresh, f.xp[stat] > 0))
                     begin(s)
         decisions += a.steps * len(seats)
@@ -249,29 +255,31 @@ def main():
 
         # advantages: time passes in ticks, so an action that took longer discounts more
         with torch.no_grad():
-            tail = net(collate([s.frame for s in seats], [s.goal for s in seats]))[1].tolist()
+            tail = net(collate([s.frame for s in seats], [s.goal for s in seats]))[1].numpy()
         data = []
         for s, v in zip(seats, tail):
-            adv = 0.0
+            adv = np.zeros(2)
             nxt = v * scale[s.goal]
             for st in reversed(s.steps):
                 if st["end"]:
-                    adv, nxt = 0.0, st["next"] or 0.0
-                g = 0.9995 ** st["ticks"]
+                    adv, nxt = np.zeros(2), np.zeros(2) if st["next"] is None else st["next"]
+                g = DISCOUNT ** st["ticks"]
                 delta = st["reward"] + g * nxt - st["value"]
                 adv = delta + g * 0.95 * adv
                 st["adv"], st["ret"] = adv, adv + st["value"]
                 nxt = st["value"]
                 data.append(st)
         for g in goals:
-            rets = [abs(d["ret"]) for d in data if d["goal"] == g]
-            if rets:
-                scale[g] = 0.95 * scale[g] + 0.05 * max(0.02, float(np.sqrt(np.mean(np.square(rets)))))
+            rets = np.array([d["ret"] for d in data if d["goal"] == g])
+            if len(rets):
+                size = np.maximum(0.02, np.sqrt(np.mean(rets ** 2, 0)))
+                scale[g] = [float(0.9 * old + 0.1 * new) for old, new in zip(scale[g], size)]
         advs = np.array([d["adv"] for d in data], np.float32)
         of = np.array([d["goal"] for d in data])
         for g in goals:  # each skill on its own scale, or the richest one drowns the others
             if (of == g).any():
-                advs[of == g] = (advs[of == g] - advs[of == g].mean()) / (advs[of == g].std() + 1e-6)
+                advs[of == g] = (advs[of == g] - advs[of == g].mean(0)) / (advs[of == g].std(0) + 1e-3)
+        advs = advs @ np.array([1, 0.4], np.float32)
 
         # its own best runs, played back when a better one turned up
         for g in goals:
@@ -285,16 +293,18 @@ def main():
         for g in goals:
             ret = 0.0
             for d in reversed(shown[g][1]):
-                ret = d["xp"] / (rate[g] * 100) + 0.9995 ** d["ticks"] * ret
+                ret = d["xp"] / (rate[g] * 100) + DISCOUNT[0] ** d["ticks"] * ret
                 d["ret"] = ret
-            demos += shown[g][1]
+            if shown[g][1]:
+                demos.append(shown[g][1])
 
         entropy_w = 0.01
         stats = []
         imitation = []
         stop = False
         for _ in range(4):
-            order = np.random.permutation(len(data))
+            # frames of similar size together, so little of a batch is padding
+            order = np.array(sorted(range(len(data)), key=lambda i: len(data[i]["frame"].ids) + random.random() * 40))
             order = sorted(np.array_split(order, max(1, len(data) // 750)), key=lambda _: random.random())
             for idx in order:
                 part = [data[i] for i in idx]
@@ -308,18 +318,18 @@ def main():
                 ratio = (new - t([d["logp"] for d in part])).exp()
                 adv = t(advs[idx])
                 policy = -torch.min(ratio * adv, ratio.clamp(0.8, 1.2) * adv).mean()
-                target = t([d["ret"] / scale[d["goal"]] for d in part])
+                target = t(np.array([d["ret"] / scale[d["goal"]] for d in part]))
                 critic = nn_huber(value, target)
                 entropy = -(logs.exp() * logs.clamp(min=-50)).sum(-1).mean()
                 loss = policy + 0.5 * critic - entropy_w * entropy
                 if demos:
-                    some = random.sample(demos, min(192, len(demos)))
+                    some = [d for run in demos for d in random.sample(run, min(192 // len(demos), len(run)))]
                     b = collate([d["frame"] for d in some], [d["goal"] for d in some], a.device)
                     rows = b["ids"].shape[1]
                     act = torch.tensor([to_net_action(d["action"], rows) for d in some], device=a.device)
                     logits, value = learner(b)
                     logp = torch.log_softmax(logits, -1).gather(1, act[:, None])[:, 0]
-                    better = (t([d["ret"] / scale[d["goal"]] for d in some]) - value).clamp(0, 2)
+                    better = (t([d["ret"] / scale[d["goal"]][0] for d in some]) - value[:, 0]).clamp(0, 2)
                     loss = loss - 0.1 * (logp * better.detach()).mean() + 0.05 * (better ** 2).mean()
                     imitation.append(float(better.detach().mean()))
                 opt.zero_grad()
@@ -347,7 +357,7 @@ def main():
         row = {"update": update, "hours": round((time.time() - began) / 3600, 3), "decisions": decisions, "ticks": total_ticks,
                "ticks_per_s": round(sum(d["ticks"] for d in data) / (t2 - t0)), "play_s": round(t1 - t0, 1), "learn_s": round(t2 - t1, 1),
                "entropy": round(np.mean([s[2] for s in stats]), 3), "kl": round(np.mean([s[3] for s in stats]), 4), "critic": round(np.mean([s[1] for s in stats]), 3),
-               "seen": len(counts), "found": len(archive.found),
+               "scale": [[round(x, 2) for x in s] for s in scale], "seen": len(counts), "found": len(archive.found),
                "lr": round(opt.param_groups[0]["lr"], 5), "imitate": round(float(np.mean(imitation)), 3) if imitation else None, "tape_mismatch": mismatches}
         for g in goals:
             lv = archive.level[g]
