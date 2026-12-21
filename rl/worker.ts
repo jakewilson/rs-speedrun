@@ -31,7 +31,8 @@ const env = await createEnv({ target: Infinity });
 // Things worth noticing, as 32-bit keys: a place, an item, a skill level, a game variable's
 // value, a kind of thing in view, an option tried on a kind of thing. Each counts once per episode. The trainer counts them over its whole life.
 let seen = new Set<number>();
-const key = (kind: number, a: number, b = 0) => (Math.imul(Math.imul(kind + 1, 0x9e3779b1) ^ a, 0x85ebca6b) ^ Math.imul(b + 1, 0xc2b2ae35)) | 0;
+// The low four bits are the kind.
+const key = (kind: number, a: number, b = 0) => ((Math.imul(Math.imul(kind + 1, 0x9e3779b1) ^ a, 0x85ebca6b) ^ Math.imul(b + 1, 0xc2b2ae35)) & ~15) | kind;
 function notice(vars: number[], tried: number): number[] {
     const p = env.player;
     const found: number[] = [];

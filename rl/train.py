@@ -74,28 +74,40 @@ class Archive:
         self.level = [dict() for _ in NAMES]  # goal -> level -> entry
         self.found = {}  # novelty key -> entry
 
+    USEFUL = (0, 2, 5, 6, 7, 8, 9, 10)  # places, items, things seen, options tried; not timers and screens
+
     def add_level(self, goal, level, entry):
         old = self.level[goal].get(level)
         if old is None or entry["ticks"] < old["ticks"]:
             self.level[goal][level] = entry
 
     def add_found(self, key, entry):
+        if key & 15 not in self.USEFUL:
+            return
         if len(self.found) >= 4000:
             self.found.pop(max(self.found, key=lambda k: self.found[k]["visits"]))
         self.found[key] = entry
 
-    def start(self, goal):
-        r = random.random()
+    def start(self, goal, counts):
+        """an entry to practise from (none: a new account), and for how many ticks at most"""
         levels = [e for lv, e in self.level[goal].items() if lv < 99]
+        r = random.random()
+        if not levels:  # nothing to practise yet, so mostly explore
+            r = 0.4 + 0.6 * r * 0.48
         if r < 0.4 and levels:
             entry = random.choice(levels)
         elif r < 0.65 and self.found:
-            picks = random.sample(list(self.found.values()), min(8, len(self.found)))
-            entry = min(picks, key=lambda e: e["visits"])
+            # one kind of discovery, then the least met of a few, counting restarts from it too
+            kind = random.choice(sorted({min(k & 15, 6) for k in self.found}))
+            keys = [k for k in self.found if min(k & 15, 6) == kind]
+            rare = min(random.sample(keys, min(12, len(keys))), key=lambda k: counts[k] + 3 * self.found[k]["visits"])
+            entry = self.found[rare]
+            entry["visits"] += 1
+            return entry, 600
         else:
-            return None
+            return None, None
         entry["visits"] += 1
-        return entry
+        return entry, None
 
     def best(self, goal):
         """the run from a new account with the most XP for its length"""
@@ -141,6 +153,7 @@ def main():
     ap.add_argument("--goals", default=",".join(NAMES))
     ap.add_argument("--device", default="mps" if torch.backends.mps.is_available() else "cpu")
     ap.add_argument("--save-every", type=float, default=120, help="seconds")
+    ap.add_argument("--forget-finds", action="store_true", help="with --resume: start the list of discoveries over")
     ap.add_argument("--resume", action="store_true")
     a = ap.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
@@ -161,6 +174,8 @@ def main():
         learner.load_state_dict(s["net"]), net.load_state_dict(s["net"]), opt.load_state_dict(s["opt"])
         archive, rate, scale, update, decisions, total_ticks = s["archive"], s["rate"], s["scale"], s["update"], s["decisions"], s["ticks"]
         counts.update(s["counts"])
+        if a.forget_finds:
+            counts.clear(), archive.found.clear()
 
     goals = [NAMES.index(g) for g in a.goals.split(",")]
     seats = [Seat(Game()) for _ in range(a.workers)]
@@ -178,7 +193,8 @@ def main():
         nonlocal turn
         seat.goal = goals[turn % len(goals)]
         turn += 1
-        seat.parent = archive.start(seat.goal)
+        seat.parent, limit = archive.start(seat.goal, counts)
+        seat.limit = limit or a.episode
         seat.before = seat.parent["ticks"] if seat.parent else 0
         seat.seed = seeds.randrange(1 << 30)
         seat.actions = []
@@ -234,12 +250,13 @@ def main():
                 if first or raised:
                     entry = {"save": s.game.save(), "ticks": here, "visits": 0, "parent": s.parent, "seed": s.seed,
                              "actions": np.array(s.actions, np.int16), "xp": 0.0}
-                    if first:
-                        archive.add_found(int(f.novel[0]), entry)
+                    for k in f.novel.tolist():
+                        if counts[k] == 1:
+                            archive.add_found(k, entry)
                     for g, level in raised:
                         archive.add_level(g, level, {**entry, "xp": float(min(XP99, f.xp[GOALS[NAMES[g]]]))})
                 finished = f.xp[stat] >= XP99
-                over = finished or s.ticks >= a.episode
+                over = finished or s.ticks >= s.limit
                 step = {"frame": s.frame, "goal": s.goal, "action": to_env_action(int(action[i]), rows), "logp": float(logp[i]),
                         "value": value[i].numpy() * scale[s.goal], "reward": np.array([r, min(bonus, 4)]), "ticks": f.ticks, "end": over, "next": None}
                 s.steps.append(step)
