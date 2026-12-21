@@ -4,6 +4,7 @@
 //                                               a fresh process, even with other play in between
 //   bun rl/check.ts skip <save> <what> <verb>   play with far npcs skipped equals play with every
 //                                               npc processed ("shadow"); what: npc or loc name
+//   bun rl/check.ts shops <save>                shops restock as they do in the stock engine
 import fs from 'fs';
 
 import { digest } from './digest.ts';
@@ -84,6 +85,34 @@ if (mode === 'episode') {
     const [save, what, verb, shadow, ticks] = args;
     const env = await createEnv({ shadow: shadow === 'shadow' });
     console.log('=>' + JSON.stringify(await repeat(env, read(save), 5, what, Number(verb), Number(ticks))));
+} else if (mode === 'restock') {
+    // buy out, overstock and add junk to every shop, then compare all stock every 10 ticks
+    const env = await createEnv({ shadow: args[1] === 'shadow' });
+    const { World } = env.engine;
+    env.reset(read(args[0]), 5);
+    let changed = 0;
+    for (const inv of World.invs) {
+        const slots = inv.items.map((item: any, slot: number) => (item ? slot : -1)).filter((slot: number) => slot >= 0);
+        slots.forEach((slot: number, i: number) => {
+            const { id, count } = inv.items[slot];
+            if (i % 3 === 0) inv.remove(id, Math.min(count, 5), slot);
+            else if (i % 3 === 1) inv.add(id, 3, slot);
+            changed++;
+        });
+        if (inv.items.some((item: any) => !item)) inv.add(1511, 4);
+        inv.update = true;
+    }
+    const h = hasher();
+    for (let tick = 0; tick < 1200; tick++) {
+        env.player.lastConnected = env.player.lastResponse = World.currentTick;
+        env.engine.tick();
+        if (tick % 10 === 0) for (const inv of World.invs) h.add(inv.type + ':' + inv.items.map((item: any) => (item ? `${item.id}x${item.count}` : '')).join());
+    }
+    console.log('=>' + JSON.stringify({ changed, shops: World.invs.size, hash: h.end() }));
+} else if (mode === 'shops') {
+    const [a, b] = await Promise.all([child('restock', args[0], 'skip'), child('restock', args[0], 'shadow')]);
+    console.log(JSON.stringify({ check: 'shops', ok: a === b && a !== 'crashed', ours: a, stock: b }));
+    process.exit(a === b && a !== 'crashed' ? 0 : 1);
 } else if (mode === 'skip') {
     const [save, what, verb, ticks = '1500'] = args;
     const [a, b] = (await Promise.all([child('repeat', save, what, verb, 'skip', ticks), child('repeat', save, what, verb, 'shadow', ticks)])).map(t => (t === 'crashed' ? null : JSON.parse(t)));

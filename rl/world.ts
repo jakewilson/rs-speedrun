@@ -13,7 +13,7 @@ const CELL = 32;
 
 export type TrainingWorld = Awaited<ReturnType<typeof prepareWorld>>;
 
-// `shadow` processes every npc after all. Play must come out the same as with skipping;
+// `shadow` processes every npc after all, and uses the stock end-of-tick code. Play must come out the same as with skipping;
 // rl/check.ts tests that.
 export async function prepareWorld(engine: Engine, options: { shadow?: boolean } = {}) {
     const { World, rsbuf, load } = engine;
@@ -184,7 +184,7 @@ export async function prepareWorld(engine: Engine, options: { shadow?: boolean }
     // Same result as World.processCleanup, without visiting every shop slot and every network
     // buffer in the world each tick.
     const unsettled = new Set<any>();
-    World.processCleanup = function () {
+    if (!options.shadow) World.processCleanup = function () {
         const tick = this.currentTick;
         for (const zone of this.zonesTracking) zone.reset();
         this.zonesTracking.clear();

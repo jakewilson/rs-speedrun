@@ -42,8 +42,9 @@ Four processes on an M2 play random legal actions at 31,500 ticks/s together. Th
 |---|---|
 | Same as the stock engine on every tick | `bun rl/replay.ts recordings/*.jsonl` |
 | Skipping far npcs changes nothing | `bun rl/check.ts skip <save> chicken 1 2000` |
+| Shops restock as in the stock engine | `bun rl/check.ts shops <save>` |
 | A reset leaves nothing behind | `bun rl/check.ts reset <save> <other save>` |
 | Reward | `bun test rl` |
 | Speed, crashes | `bun rl/random-play.ts <save or -> <seed> <seconds>` |
 
-`rl/record-set.ts` makes the recordings. It plays scripted steps on real stock engines through the real client, with `rl/record.ts` preloaded to log each packet and the player's state every tick. Recordings aren't in git. Run the parity check again after updating rs-sdk: `processCleanup` in `rl/world.ts` copies engine logic and has to follow it.
+`rl/record-set.ts` makes the recordings. It plays scripted steps on real stock engines through the real client, with `rl/record.ts` preloaded to log each packet and the player's state every tick. Recordings aren't in git. Replays run without the npc and shop shortcuts, which `skip` and `shops` compare with the stock code. Run all of them after updating rs-sdk: `processCleanup` in `rl/world.ts` copies engine logic and has to follow it.
