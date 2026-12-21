@@ -7,7 +7,10 @@ What helps it learn:
 - a small bonus for things it has rarely seen (places, items, levels, screens, game variables)
 - an archive of saves it made itself, to start practice from. A save's `ticks` count from the
   new account it descends from, so the archive never hides what getting there cost.
-Neither counts in evaluate.py, which plays from a new account with no restarts.
+- its own best runs: a save also remembers the seeds and clicks that led to it from a new
+  account. The best of those are played back and imitated for as long as they beat what the
+  network expects of itself.
+None of it counts in evaluate.py, which plays from a new account with no restarts.
 """
 import argparse
 import json
@@ -70,28 +73,53 @@ class Archive:
         self.level = [dict() for _ in NAMES]  # goal -> level -> entry
         self.found = {}  # novelty key -> entry
 
-    def add_level(self, goal, level, save, ticks):
+    def add_level(self, goal, level, entry):
         old = self.level[goal].get(level)
-        if old is None or ticks < old["ticks"]:
-            self.level[goal][level] = {"save": save, "ticks": ticks, "visits": 0}
+        if old is None or entry["ticks"] < old["ticks"]:
+            self.level[goal][level] = entry
 
-    def add_found(self, key, save, ticks):
-        if len(self.found) >= 3000:
+    def add_found(self, key, entry):
+        if len(self.found) >= 2000:
             self.found.pop(max(self.found, key=lambda k: self.found[k]["visits"]))
-        self.found[key] = {"save": save, "ticks": ticks, "visits": 0}
+        self.found[key] = entry
 
     def start(self, goal):
         r = random.random()
         levels = [e for lv, e in self.level[goal].items() if lv < 99]
-        if r < 0.45 and levels:
+        if r < 0.4 and levels:
             entry = random.choice(levels)
-        elif r < 0.75 and self.found:
+        elif r < 0.65 and self.found:
             picks = random.sample(list(self.found.values()), min(8, len(self.found)))
             entry = min(picks, key=lambda e: e["visits"])
         else:
-            return None, 0
+            return None
         entry["visits"] += 1
-        return entry["save"], entry["ticks"]
+        return entry
+
+    def best(self, goal):
+        """the run from a new account with the most XP for its length"""
+        levels = self.level[goal]
+        return max(levels.values(), key=lambda e: e["xp"] / (e["ticks"] + 1500), default=None)
+
+
+def play_back(game, entry, goal):
+    """the frames and clicks from a new account to a save"""
+    chain = []
+    while entry:
+        chain.append(entry)
+        entry = entry["parent"]
+    steps = []
+    stat = GOALS[NAMES[goal]]
+    for e in reversed(chain):
+        game.reset(e["seed"], e["parent"]["save"] if e["parent"] else None)
+        f = game.frame()
+        for action in e["actions"]:
+            game.step(int(action))
+            after = game.frame()
+            steps.append({"frame": f, "goal": goal, "action": int(action), "ticks": after.ticks,
+                          "xp": min(XP99, after.xp[stat]) - min(XP99, f.xp[stat])})
+            f = after
+    return steps, float(f.xp[stat])
 
 
 class Seat:
@@ -107,10 +135,10 @@ def main():
     ap.add_argument("out", type=Path)
     ap.add_argument("--workers", type=int, default=5)
     ap.add_argument("--hours", type=float, default=8)
-    ap.add_argument("--steps", type=int, default=400, help="decisions per worker per update")
+    ap.add_argument("--steps", type=int, default=600, help="decisions per worker per update")
     ap.add_argument("--episode", type=int, default=1500, help="ticks before a new start is picked")
     ap.add_argument("--goals", default=",".join(NAMES))
-    ap.add_argument("--device", default="cpu")
+    ap.add_argument("--device", default="mps" if torch.backends.mps.is_available() else "cpu")
     ap.add_argument("--save-every", type=float, default=120, help="seconds")
     ap.add_argument("--resume", action="store_true")
     a = ap.parse_args()
@@ -124,7 +152,7 @@ def main():
     opt = torch.optim.Adam(learner.parameters(), lr=3e-4, eps=1e-5)
     archive = Archive()
     counts = defaultdict(int)
-    rate = [10.0] * len(NAMES)  # best xp per tick measured, per goal; frozen within an update
+    rate = [1.0] * len(NAMES)  # best xp per tick measured, per goal; frozen within an update
     scale = [1.0] * len(NAMES)  # running size of returns
     update = decisions = total_ticks = 0
     if a.resume:
@@ -138,6 +166,10 @@ def main():
     for s in seats:
         s.game.hello()
     seeds = random.Random(time.time_ns())
+    tape = Game()
+    tape.hello()
+    shown = [(None, []) for _ in NAMES]
+    mismatches = 0
     recent = [deque(maxlen=40) for _ in NAMES]
     turn = 0
 
@@ -145,12 +177,15 @@ def main():
         nonlocal turn
         seat.goal = goals[turn % len(goals)]
         turn += 1
-        save, seat.before = archive.start(seat.goal)
+        seat.parent = archive.start(seat.goal)
+        seat.before = seat.parent["ticks"] if seat.parent else 0
+        seat.seed = seeds.randrange(1 << 30)
+        seat.actions = []
         seat.ticks = 0
-        seat.game.reset(seeds.randrange(1 << 30), save)
+        seat.game.reset(seat.seed, seat.parent["save"] if seat.parent else None)
         seat.frame = seat.game.frame()
         seat.xp0 = min(XP99, seat.frame.xp[GOALS[NAMES[seat.goal]]])
-        seat.fresh = save is None
+        seat.fresh = seat.parent is None
 
     for s in seats:
         begin(s)
@@ -178,7 +213,8 @@ def main():
                 # No charge per tick: episodes last a fixed number of ticks, so it would be the same
                 # for all play, and until the value network knows that it favours short actions
                 # (walking into walls). Later rewards are discounted by tick, which rewards speed.
-                r = gained / (rate[s.goal] * 1000)
+                r = gained / (rate[s.goal] * 100)
+                s.actions.append(to_env_action(int(action[i]), rows))
                 s.ticks += f.ticks
                 total_ticks += f.ticks
                 first = False
@@ -190,11 +226,12 @@ def main():
                 level, was = level_of(f, stat), level_of(s.frame, stat)
                 here = s.before + s.ticks
                 if first or (level > was and here < archive.level[s.goal].get(level, {"ticks": 1 << 60})["ticks"]):
-                    save = s.game.save()
+                    entry = {"save": s.game.save(), "ticks": here, "visits": 0, "parent": s.parent, "seed": s.seed,
+                             "actions": np.array(s.actions, np.int16), "xp": float(min(XP99, f.xp[stat]))}
                     if first:
-                        archive.add_found(int(f.novel[0]), save, here)
+                        archive.add_found(int(f.novel[0]), entry)
                     if level > was:
-                        archive.add_level(s.goal, level, save, here)
+                        archive.add_level(s.goal, level, entry)
                 finished = f.xp[stat] >= XP99
                 over = finished or s.ticks >= a.episode
                 step = {"frame": s.frame, "goal": s.goal, "action": to_env_action(int(action[i]), rows), "logp": float(logp[i]),
@@ -229,16 +266,36 @@ def main():
         for g in goals:
             rets = [abs(d["ret"]) for d in data if d["goal"] == g]
             if rets:
-                scale[g] = 0.95 * scale[g] + 0.05 * max(0.05, float(np.sqrt(np.mean(np.square(rets)))))
-        advs = np.array([d["adv"] / scale[d["goal"]] for d in data], np.float32)
-        advs = (advs - advs.mean()) / (advs.std() + 1e-6)
+                scale[g] = 0.95 * scale[g] + 0.05 * max(0.02, float(np.sqrt(np.mean(np.square(rets)))))
+        advs = np.array([d["adv"] for d in data], np.float32)
+        of = np.array([d["goal"] for d in data])
+        for g in goals:  # each skill on its own scale, or the richest one drowns the others
+            if (of == g).any():
+                advs[of == g] = (advs[of == g] - advs[of == g].mean()) / (advs[of == g].std() + 1e-6)
+
+        # its own best runs, played back when a better one turned up
+        for g in goals:
+            entry = archive.best(g)
+            if entry and entry is not shown[g][0] and update % 5 == g % 5:
+                steps, xp = play_back(tape, entry, g)
+                if abs(xp - entry["xp"]) > 1:
+                    mismatches += 1
+                shown[g] = (entry, steps)
+        demos = []
+        for g in goals:
+            ret = 0.0
+            for d in reversed(shown[g][1]):
+                ret = d["xp"] / (rate[g] * 100) + 0.9995 ** d["ticks"] * ret
+                d["ret"] = ret
+            demos += shown[g][1]
 
         entropy_w = 0.01
         stats = []
+        imitation = []
         stop = False
-        for _ in range(3):
+        for _ in range(4):
             order = np.random.permutation(len(data))
-            order = sorted(np.array_split(order, max(1, len(data) // 500)), key=lambda _: random.random())
+            order = sorted(np.array_split(order, max(1, len(data) // 750)), key=lambda _: random.random())
             for idx in order:
                 part = [data[i] for i in idx]
                 b = collate([d["frame"] for d in part], [d["goal"] for d in part], a.device)
@@ -255,6 +312,16 @@ def main():
                 critic = nn_huber(value, target)
                 entropy = -(logs.exp() * logs.clamp(min=-50)).sum(-1).mean()
                 loss = policy + 0.5 * critic - entropy_w * entropy
+                if demos:
+                    some = random.sample(demos, min(192, len(demos)))
+                    b = collate([d["frame"] for d in some], [d["goal"] for d in some], a.device)
+                    rows = b["ids"].shape[1]
+                    act = torch.tensor([to_net_action(d["action"], rows) for d in some], device=a.device)
+                    logits, value = learner(b)
+                    logp = torch.log_softmax(logits, -1).gather(1, act[:, None])[:, 0]
+                    better = (t([d["ret"] / scale[d["goal"]] for d in some]) - value).clamp(0, 2)
+                    loss = loss - 0.1 * (logp * better.detach()).mean() + 0.05 * (better ** 2).mean()
+                    imitation.append(float(better.detach().mean()))
                 opt.zero_grad()
                 loss.backward()
                 torch.nn.utils.clip_grad_norm_(learner.parameters(), 0.5)
@@ -267,6 +334,10 @@ def main():
             if stop:
                 break
         net.load_state_dict(learner.state_dict())
+        # as large a step as keeps each update a small change of behaviour
+        change = float(np.mean([s[3] for s in stats]))
+        for group in opt.param_groups:
+            group["lr"] = min(2e-3, max(1e-4, group["lr"] * (1.1 if change < 0.008 else 0.8 if change > 0.02 else 1)))
         update += 1
         for g in goals:  # the yardstick is its own best stretch of play
             if len(recent[g]) >= 10:
@@ -276,7 +347,8 @@ def main():
         row = {"update": update, "hours": round((time.time() - began) / 3600, 3), "decisions": decisions, "ticks": total_ticks,
                "ticks_per_s": round(sum(d["ticks"] for d in data) / (t2 - t0)), "play_s": round(t1 - t0, 1), "learn_s": round(t2 - t1, 1),
                "entropy": round(np.mean([s[2] for s in stats]), 3), "kl": round(np.mean([s[3] for s in stats]), 4), "critic": round(np.mean([s[1] for s in stats]), 3),
-               "seen": len(counts), "found": len(archive.found)}
+               "seen": len(counts), "found": len(archive.found),
+               "lr": round(opt.param_groups[0]["lr"], 5), "imitate": round(float(np.mean(imitation)), 3) if imitation else None, "tape_mismatch": mismatches}
         for g in goals:
             lv = archive.level[g]
             row[NAMES[g]] = {"xp_per_tick": round(float(np.mean([r for r, _, _ in recent[g]])), 1) if recent[g] else None,
@@ -294,6 +366,7 @@ def main():
             (a.out / "net.tmp").rename(a.out / "net.pt")
     for s in seats:
         s.game.close()
+    tape.close()
 
 
 def nn_huber(value, target):
