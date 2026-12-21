@@ -129,6 +129,10 @@ The summary gives each variant's ok count and the median, mean, min, max and sta
 
 A copy of maxkit used as a variant has to sit two folders below an rs-sdk checkout (`bots/<copy>/`) so its `../../sdk` imports resolve; `speedrun.sh` and the supervisor run every script from their own folder.
 
+## Training a model
+
+`docs/rl-plan.md` is the plan for a model that learns to max by itself. `bun rl/bench.ts <player.sav>` measures how fast the engine ticks in one process with no client or sockets (`--mode stock` for the unpatched speed); the saves in `checkpoints/` work as input.
+
 ## Stop and remove
 
 Stop shuts the engine down the normal way (it saves the player) and kills the rest. The row stays with its final ticks. Remove deletes `runs/<name>/` and the `<rs-sdk>/bots/<name>/bot.env` the manager wrote. Anything else a script saved in that folder stays.
