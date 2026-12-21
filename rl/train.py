@@ -125,8 +125,9 @@ class Archive:
         entry["visits"] += 1
         return entry, None
 
-    def record(self, seat, f, goals, counts):
+    def record(self, seat, f, goals, counts, before=None):
         """after a step from seat.frame to f: count what is new, and save the game if it is worth returning to"""
+        before = before or seat.frame
         novel = f.novel.tolist()
         first = []
         for k in novel:
@@ -138,7 +139,7 @@ class Archive:
         raised = []
         for g in goals:
             level = level_of(f, GOALS[NAMES[g]])
-            if level > level_of(seat.frame, GOALS[NAMES[g]]) and here < self.level[g].get(level, {"ticks": 1 << 60})["ticks"]:
+            if level > level_of(before, GOALS[NAMES[g]]) and here < self.level[g].get(level, {"ticks": 1 << 60})["ticks"]:
                 raised.append((g, level))
         items = carrying(f)
         richer = [k for k in novel if self.better(k, items)]
@@ -238,6 +239,7 @@ def main():
     ap.add_argument("--steps", type=int, default=600, help="decisions per worker per update")
     ap.add_argument("--episode", type=int, default=1500, help="ticks before a new start is picked")
     ap.add_argument("--goals", default=",".join(NAMES))
+    ap.add_argument("--wander", type=float, default=0.35, help="share of practice at level 30 and up that starts with a long walk")
     ap.add_argument("--entropy", type=float, default=0.003)
     ap.add_argument("--device", default="mps" if torch.backends.mps.is_available() else "cpu")
     ap.add_argument("--save-every", type=float, default=120, help="seconds")
@@ -291,6 +293,31 @@ def main():
         seat.ticks = 0
         seat.game.reset(seat.seed, seat.parent["save"] if seat.parent else None)
         seat.frame = seat.game.frame()
+        # Sometimes first a walk a long way in one direction, not trained on: what is good enough
+        # near home otherwise keeps it from ever practising beside something better.
+        level = level_of(seat.frame, GOALS[NAMES[seat.goal]])
+        if seat.parent and level >= 30 and random.random() < a.wander:
+            heading = random.randrange(16)
+            far = random.randrange(100, 500)
+            stuck = 0
+            while seat.ticks < far and stuck < 6:
+                f = seat.frame
+                walk = ENTITIES * 8 + 16 + 2 * 16 + (heading + random.choice((-1, 0, 0, 1))) % 16  # 36 tiles
+                if not f.globals[walk - ENTITIES * 8]:
+                    break
+                seat.game.step(walk)
+                seat.frame = seat.game.frame()
+                seat.actions.append(walk)
+                seat.ticks += seat.frame.ticks
+                with lock:
+                    archive.record(seat, seat.frame, goals, counts, before=f)
+                if seat.frame.ticks < 5:  # blocked: turn
+                    stuck += 1
+                    heading += random.choice((-3, 3))
+            seat.limit += seat.ticks
+            seat.wandered = True
+        else:
+            seat.wandered = False
         seat.xp0 = min(XP99, seat.frame.xp[GOALS[NAMES[seat.goal]]])
         seat.fresh = seat.parent is None
 
@@ -343,7 +370,7 @@ def main():
                     if not finished:
                         with torch.no_grad():
                             step["next"] = net(collate([f], [s.goal]))[1][0].numpy() * scale[s.goal]
-                    recent[s.goal].append(((min(XP99, f.xp[stat]) - s.xp0) / max(1, s.ticks), s.fresh, f.xp[stat] > 0))
+                    recent[s.goal].append(((min(XP99, f.xp[stat]) - s.xp0) / max(1, s.ticks), s.fresh, s.wandered))
                     begin(s)
         decisions += a.steps * len(seats)
         t1 = time.time()
@@ -459,7 +486,8 @@ def main():
                "lr": round(opt.param_groups[0]["lr"], 5), "imitate": round(float(np.mean(imitation)), 3) if imitation else None, "tape_mismatch": mismatches}
         for g in goals:
             lv = archive.level[g]
-            row[NAMES[g]] = {"xp_per_tick": round(float(np.mean([r for r, _, _ in recent[g]])), 1) if recent[g] else None,
+            away = [x for x, _, w in recent[g] if w]
+            row[NAMES[g]] = {"away": round(float(np.mean(away)), 1) if away else None, "away_best": round(max(away), 1) if away else None, "xp_per_tick": round(float(np.mean([r for r, _, _ in recent[g]])), 1) if recent[g] else None,
                              "from_new": round(float(np.mean([r for r, f, _ in recent[g] if f])), 2) if any(f for _, f, _ in recent[g]) else None,
                              "best_rate": round(rate[g], 1), "level": max(lv, default=1), "ticks_to_level": lv[max(lv)]["ticks"] if lv else None}
         log.write(json.dumps(row) + "\n")
