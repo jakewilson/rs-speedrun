@@ -30,6 +30,8 @@ Not offered: the skills, quest journal, friends, ignore, logout, options and mus
 
 ## What makes it fast
 
+Four processes on an M2 play random legal actions at 31,500 ticks/s together. The app's normal runs do 50.
+
 - Only npcs within 48 tiles are processed, out of about 8,100. An npc further away stays where it was until the player comes near, so npcs can be on their spawn tile when the player teleports in.
 - Shops are only checked while their stock differs from normal.
 - `reset` puts back only what the last episode touched, in about 20 ms.

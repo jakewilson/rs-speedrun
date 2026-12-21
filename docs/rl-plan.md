@@ -32,7 +32,7 @@ Yes. Runs use 20 ms ticks, so 50 a second. `rl/bench.ts` loads the unmodified en
 
 The stock engine spends nearly all of each tick on the 8,142 NPCs in the world. The player's own turn takes under 0.1 ms. So lowering the tick rate setting alone gains little: the stock engine tops out near 45 ticks per CPU-second here. Running in-process also removes the packets, the gateway and the script's waits. I haven't measured what those cost separately.
 
-At 2,250 ticks/s, 501,863 ticks take 3.7 minutes instead of 2.8 hours. Four processes give about 780 million ticks a day, or 1,500 runs of that length. Each process uses about 1 GB. That budget assumes the network keeps up with the engine, which is unmeasured.
+The environment built in phase 1 goes further, because it also skips idle shops and network clean-up. With observations, action masks and routing included, four processes playing random legal actions ran at 31,500 ticks/s together. At that rate 501,863 ticks take 16 seconds, and a day is 2.7 billion ticks. Each process uses about 1 GB. This is without a network choosing the actions, which will slow it down by an amount phase 2 has to measure.
 
 Two runs with the same seed ended on the same tile with the same XP, so experiments can be repeated exactly.
 
@@ -129,6 +129,8 @@ Each phase has a test it must pass before the next starts.
 ### Phase 1: training engine
 
 Turn the benchmark into an environment: `reset(save, seed)`, `observe()`, `act()`, with a full world reset (shops, ground items, npcs). Keep the engine changes in a patch, like the current ones.
+
+Result: passed on 2026-12-21. 28 recordings, 56,504 ticks, no differences.
 
 Pass when:
 
