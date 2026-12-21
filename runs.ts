@@ -592,7 +592,11 @@ async function boot(run: Run, engineEnv: Record<string, string>) {
         logLine(id, `from checkpoint ${cp.ref}: total level ${cp.totalLevel}, ${cp.playtimeTicks} player ticks, at ${cp.pos.x},${cp.pos.z},${cp.pos.level}`);
     }
 
-    run.pids.engine = spawnDetached(id, 'engine', ['bun', path.join(ENGINE, 'src/app.ts')], engineDir, childEnv({
+    // RL_RECORD_DIR: record each run's client packets and per-tick player state for rl/replay.ts
+    const recordDir = process.env.RL_RECORD_DIR;
+    const preload = recordDir ? ['--preload', path.join(import.meta.dir, 'rl/record.ts')] : [];
+    run.pids.engine = spawnDetached(id, 'engine', ['bun', ...preload, path.join(ENGINE, 'src/app.ts')], engineDir, childEnv({
+        ...(recordDir ? { RL_RECORD: path.join(recordDir, `${id}.jsonl`), RS_SDK_DIR: RS_SDK } : {}),
         ...engineEnv,
         NODE_TICKRATE: String(run.tickRate),
         WEB_PORT: String(ports.web),

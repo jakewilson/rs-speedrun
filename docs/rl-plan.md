@@ -1,6 +1,6 @@
 # A model that teaches itself to max an ironman
 
-Status: proposal, 2026-12-21. The only code so far is `rl/bench.ts`.
+Status: phase 1 (the training environment) is built, see [rl/README.md](../rl/README.md). Nothing has been trained yet.
 
 ## Goal
 
@@ -133,7 +133,7 @@ Turn the benchmark into an environment: `reset(save, seed)`, `observe()`, `act()
 Pass when:
 
 - With NPC skipping off, 20 recorded runs covering combat, gathering, shops, banking, agility and a quest give the same position, XP and inventory on every tick as the stock engine.
-- With it on, XP per tick for the same activities is within 1% of stock. An exact match isn't possible, because skipped NPCs no longer draw random numbers.
+- With it on, play is identical to play with every NPC processed. Each NPC has its own random numbers, so the far ones can't change the player's.
 - 2,000 ticks/s per process with observations and masks included.
 
 ### Phase 2: one skill at a time

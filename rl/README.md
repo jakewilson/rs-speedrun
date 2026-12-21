@@ -1,0 +1,47 @@
+# Training environment
+
+The rs-sdk game engine in one process with one player: no server, client, sockets or waiting. This is phase 1 of [the plan](../docs/rl-plan.md). There is no learner here yet.
+
+```ts
+import { createEnv } from './env.ts';
+
+const env = await createEnv();
+let obs = env.reset(null, 1); // null starts a new account; or pass the bytes of a player.sav
+const { obs: next, ticks, reward, done, info } = env.step(action); // any action where obs.mask is 1
+```
+
+One process holds one environment, because the engine is a set of global objects. Run several processes for more. The rs-sdk checkout (`RS_SDK_DIR`, default `~/business/rs-sdk`) is only read; what the engine writes goes to a temp folder that is deleted on exit.
+
+## Observation
+
+- `ids` and `features`: up to 320 rows, one per visible thing. Npcs, scenery and ground items within 24 tiles, held and worn items, bank or shop contents, and buttons. Each has a kind, a type number, position, amount, and whether it is targeted, selected or fighting the player. Identical scenery is cut to the nearest four.
+- `self` and `selfIds`: levels, XP towards 99, health, position, open interfaces, what is selected.
+- `mask`: which of the 2,624 actions are available.
+
+There are no names or text. Game messages are in `info.messages` for logs.
+
+## Actions
+
+A row and a verb (right-click options 1 to 5, use the selection on it, select it, press it), or a global action: wait, continue a dialogue, close, answer "how many?", or walk in one of 16 directions at 3 distances. "Use a on b" and spells take two actions, and selecting costs no ticks, as in the client.
+
+Each action goes through the engine's own packet handler, with the route the client would send. `step` then runs until there is something new to decide: the player is idle, the inventory or interface changed, a level was gained, health fell below half, or 50 ticks passed.
+
+Not offered: the skills, quest journal, friends, ignore, logout, options and music tabs. The Grand Exchange is off.
+
+## What makes it fast
+
+- Only npcs within 48 tiles are processed, out of about 8,100. An npc further away stays where it was until the player comes near, so npcs can be on their spawn tile when the player teleports in.
+- Shops are only checked while their stock differs from normal.
+- `reset` puts back only what the last episode touched, in about 20 ms.
+
+## Checks
+
+| Check | Command |
+|---|---|
+| Same as the stock engine on every tick | `bun rl/replay.ts recordings/*.jsonl` |
+| Skipping far npcs changes nothing | `bun rl/check.ts skip <save> chicken 1 2000` |
+| A reset leaves nothing behind | `bun rl/check.ts reset <save> <other save>` |
+| Reward | `bun test rl` |
+| Speed, crashes | `bun rl/random-play.ts <save or -> <seed> <seconds>` |
+
+`rl/record-set.ts` makes the recordings. It plays scripted steps on real stock engines through the real client, with `rl/record.ts` preloaded to log each packet and the player's state every tick. Recordings aren't in git. Run the parity check again after updating rs-sdk: `processCleanup` in `rl/world.ts` copies engine logic and has to follow it.
