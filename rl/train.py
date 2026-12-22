@@ -15,6 +15,11 @@ None of it counts in evaluate.py, which plays from a new account with no restart
 import argparse
 import json
 import math
+import os
+import platform
+import signal
+import socket
+import subprocess
 import random
 import threading
 import time
@@ -233,21 +238,27 @@ def explorer(archive, counts, goals, lock, stop, tally):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("out", type=Path)
-    ap.add_argument("--workers", type=int, default=5)
-    ap.add_argument("--explorers", type=int, default=2, help="processes that play at random from past finds")
+    cpus = os.cpu_count() or 8
+    workers = min(12, max(3, cpus - 3))
+    ap.add_argument("--workers", type=int, default=workers, help="game processes for training (default: from the CPU count)")
+    ap.add_argument("--explorers", type=int, default=min(8, max(2, cpus - workers - 6)), help="processes that play at random from past finds")
     ap.add_argument("--hours", type=float, default=8)
     ap.add_argument("--steps", type=int, default=600, help="decisions per worker per update")
     ap.add_argument("--episode", type=int, default=1500, help="ticks before a new start is picked")
     ap.add_argument("--goals", default=",".join(NAMES))
     ap.add_argument("--wander", type=float, default=0.35, help="share of practice at level 30 and up that starts with a long walk")
     ap.add_argument("--entropy", type=float, default=0.003)
-    ap.add_argument("--device", default="mps" if torch.backends.mps.is_available() else "cpu")
+    ap.add_argument("--device", default=best_device())
     ap.add_argument("--save-every", type=float, default=120, help="seconds")
     ap.add_argument("--forget-finds", action="store_true", help="with --resume: start the list of discoveries over")
     ap.add_argument("--resume", action="store_true")
     a = ap.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
     torch.set_num_threads(3)
+    stopping = []  # why to stop at the end of this update
+    signal.signal(signal.SIGTERM, lambda *_: stopping.append("asked to stop"))
+    signal.signal(signal.SIGINT, lambda *_: stopping.append("interrupted"))
+    write_meta(a)
     random.seed(1), np.random.seed(1), torch.manual_seed(1)
 
     net = Policy(len(NAMES))
@@ -259,11 +270,13 @@ def main():
     rate = [1.0] * len(NAMES)  # best xp per tick measured, per goal; frozen within an update
     scale = [[1.0, 1.0] for _ in NAMES]  # running size of returns: XP, curiosity
     update = decisions = total_ticks = 0
+    elapsed = 0.0  # hours of training before this process, over all resumes
     if a.resume:
         s = torch.load(a.out / "latest.pt", weights_only=False)
         learner.load_state_dict(s["net"]), net.load_state_dict(s["net"]), opt.load_state_dict(s["opt"])
         archive, rate, scale, update, decisions, total_ticks = s["archive"], s["rate"], s["scale"], s["update"], s["decisions"], s["ticks"]
         counts.update(s["counts"])
+        elapsed = s.get("elapsed", 0.0)
         if a.forget_finds:
             counts.clear(), archive.found.clear()
 
@@ -330,7 +343,29 @@ def main():
     began = time.time()
     log = open(a.out / "log.jsonl", "a")
     last_save = time.time()
-    while time.time() - began < a.hours * 3600:
+    hours = lambda: round(elapsed + (time.time() - began) / 3600, 4)
+
+    def heartbeat(phase, **more):
+        """status.json: what the trainer is doing, for the dashboard and the supervisor"""
+        status = {"pid": os.getpid(), "phase": phase, "time": time.time(), "update": update, "ticks": total_ticks,
+                  "decisions": decisions, "hours": hours(), **more}
+        (a.out / "status.tmp").write_text(json.dumps(status))
+        (a.out / "status.tmp").rename(a.out / "status.json")
+
+    def save():
+        state = {"net": learner.state_dict(), "opt": opt.state_dict(), "archive": archive, "rate": rate, "scale": scale, "update": update,
+                 "decisions": decisions, "ticks": total_ticks, "counts": dict(counts), "elapsed": hours()}
+        with lock:
+            torch.save(state, a.out / "latest.tmp")
+        (a.out / "latest.tmp").rename(a.out / "latest.pt")
+        torch.save({"net": state["net"], "goals": NAMES, "update": update, "hours": hours(), "ticks": total_ticks}, a.out / "net.tmp")
+        (a.out / "net.tmp").rename(a.out / "net.pt")
+
+    (a.out / "train.pid").write_text(str(os.getpid()))
+    global on_crash
+    on_crash = lambda err: heartbeat("crashed", error=f"{type(err).__name__}: {err}")
+    while time.time() - began < a.hours * 3600 and not stopping:
+        heartbeat("playing")
         t0 = time.time()
         for s in seats:
             s.steps = []
@@ -374,6 +409,7 @@ def main():
                     begin(s)
         decisions += a.steps * len(seats)
         t1 = time.time()
+        heartbeat("learning")
 
         # advantages: time passes in ticks, so an action that took longer discounts more
         with torch.no_grad():
@@ -479,7 +515,7 @@ def main():
                 best = float(np.mean(sorted((r for r, _, _ in recent[g]), reverse=True)[:5]))
                 rate[g] = max(rate[g], best)
         t2 = time.time()
-        row = {"update": update, "hours": round((time.time() - began) / 3600, 3), "decisions": decisions, "ticks": total_ticks,
+        row = {"update": update, "hours": hours(), "time": round(time.time()), "decisions": decisions, "ticks": total_ticks,
                "ticks_per_s": round(sum(d["ticks"] for d in data) / (t2 - t0)), "play_s": round(t1 - t0, 1), "learn_s": round(t2 - t1, 1),
                "entropy": round(np.mean([s[2] for s in stats]), 3), "kl": round(np.mean([s[3] for s in stats]), 4), "critic": round(np.mean([s[1] for s in stats]), 3),
                "scale": [[round(x, 2) for x in s] for s in scale], "explored": explored[0], "seen": len(counts), "found": len(archive.found),
@@ -494,19 +530,47 @@ def main():
         log.flush()
         if time.time() - last_save > a.save_every:
             last_save = time.time()
-            state = {"net": learner.state_dict(), "opt": opt.state_dict(), "archive": archive, "rate": rate, "scale": scale, "update": update,
-                     "decisions": decisions, "ticks": total_ticks, "counts": dict(counts)}
-            with lock:
-                torch.save(state, a.out / "latest.tmp")
-            (a.out / "latest.tmp").rename(a.out / "latest.pt")
-            torch.save({"net": state["net"], "goals": NAMES, "update": update}, a.out / "net.tmp")
-            (a.out / "net.tmp").rename(a.out / "net.pt")
+            heartbeat("saving")
+            save()
+    heartbeat("saving")
+    save()
     for s in seats:
         s.game.close()
     tape.close()
     stop_exploring.set()
     for t in explorers:
         t.join()
+    heartbeat("stopped", reason=stopping[0] if stopping else "time is up")
+
+
+on_crash = None  # set once the run is under way
+
+
+def best_device():
+    if torch.cuda.is_available():
+        return "cuda"
+    return "mps" if torch.backends.mps.is_available() else "cpu"
+
+
+def write_meta(a):
+    """meta.jsonl: what this run is (code version, settings, machine), one line per start or resume"""
+    here = Path(__file__).parent
+    git = lambda *args: subprocess.run(["git", *args], cwd=here, capture_output=True, text=True).stdout.strip()
+    gpu = torch.cuda.get_device_name(0) if a.device == "cuda" else ("Apple GPU" if a.device == "mps" else None)
+    cpu = platform.processor() or platform.machine()
+    try:
+        cpu = next(line.split(":", 1)[1].strip() for line in open("/proc/cpuinfo") if line.startswith("model name"))
+    except (OSError, StopIteration):
+        pass
+    commit, dirty = git("rev-parse", "--short", "HEAD") or None, bool(git("status", "--porcelain", "--", "."))
+    if commit is None and (here / "VERSION").exists():  # a copy without .git (rl/vast/push.sh writes VERSION)
+        commit, _, flag = (here / "VERSION").read_text().strip().partition(" ")
+        dirty = flag == "dirty"
+    meta = {"started": time.time(), "commit": commit, "dirty": dirty,
+            "args": {k: str(v) if isinstance(v, Path) else v for k, v in vars(a).items()}, "host": socket.gethostname(),
+            "device": a.device, "gpu": gpu, "cpu": cpu, "threads": os.cpu_count()}
+    with open(a.out / "meta.jsonl", "a") as f:
+        f.write(json.dumps(meta) + "\n")
 
 
 def nn_huber(value, target):
@@ -514,4 +578,9 @@ def nn_huber(value, target):
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except BaseException as err:
+        if on_crash:
+            on_crash(err)
+        raise

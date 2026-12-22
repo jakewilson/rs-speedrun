@@ -55,6 +55,29 @@ Four processes on an M2 play random legal actions at 31,500 ticks/s together. Th
 python3.13 -m venv rl/.venv && rl/.venv/bin/pip install torch numpy
 rl/.venv/bin/python rl/train.py rl/out/<name> --hours 3       # add --resume to go on from rl/out/<name>/latest.pt
 rl/.venv/bin/python rl/evaluate.py rl/out/<name>/net.pt        # from new accounts, nothing but the network
+rl/.venv/bin/python rl/evaluator.py rl/out/<name>              # the same test every 20 minutes while it trains
+bun rl/dashboard/server.ts                                    # dashboard on http://localhost:7800
 ```
 
-`train.py` runs five game processes for PPO (`worker.ts`, driven through `game.py`), two random explorers and one process that replays saved runs, all at lower priority, with the network update on the Mac's GPU. It uses about 6 GB. Every update adds a line to `log.jsonl`. The reward is XP in the skill it is told to train, divided by its own best XP per tick so far, plus a small bonus for seeing or trying something new. Phase 2 in the plan says what it learned and what is left.
+`train.py` runs game processes for PPO (`worker.ts`, driven through `game.py`), two random explorers and one process that replays saved runs, all at lower priority, with the network update on the Mac's GPU. It uses about 6 GB. Every update adds a line to `log.jsonl`. The reward is XP in the skill it is told to train, divided by its own best XP per tick so far, plus a small bonus for seeing or trying something new. Phase 2 in the plan says what it learned and what is left.
+
+Besides `log.jsonl`, a run folder holds `meta.jsonl` (code version, settings and machine, one line per start), `status.json` (a heartbeat with the update number and whether it is playing, learning or saving) and `train.pid`. SIGTERM makes the trainer save and exit cleanly. The worker and explorer counts default to the machine's CPU threads, and the network goes on CUDA, then the Mac's GPU, then the CPU.
+
+`evaluator.py` tests the newest `net.pt` from 3 new accounts per skill, for 8,000 ticks each, and appends the result to `eval.jsonl`. That includes where the ticks went (ticks, clicks and XP per action, by name, from `out/names.json`, which `names.ts` exports from the engine) and the level every 1,000 ticks. It keeps the best network so far as `net-best.pt`, so a run that gets worse never loses it.
+
+## Dashboard
+
+`rl/dashboard/server.ts` serves a read-only page for every run under `rl/out`, on 127.0.0.1:7800. It shows:
+
+- the machine (GPU, CPU, memory, disk) and the spend against the cap, when the guard runs;
+- each run's state: training, stopped, crashed, or stalled when there has been no heartbeat for 5 minutes;
+- per skill, the latest test level against the phase 2 gate, with the XP per tick the gate needs;
+- charts over hours trained: test levels, XP per tick in practice, speed, learning health, exploration;
+- where the ticks went in the latest test;
+- downloads of the networks and logs;
+- a compare view of test levels across runs;
+- alerts: stalls, crashes and restarts, a loss that is not a number, KL above 0.05, saved runs that replay differently, a test 5 or more levels below the best, disk or memory over 90%, and spend at 80% and 100% of the cap.
+
+## Renting a GPU
+
+`rl/vast/README.md` covers training on a rented Vast.ai machine with a spending cap.

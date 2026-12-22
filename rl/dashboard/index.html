@@ -1,0 +1,498 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Training</title>
+<style>
+:root {
+    color-scheme: dark;
+    --page: #0b0b0b;
+    --surface: #191919;
+    --surface-2: #202020;
+    --ink: #efefef;
+    --ink-2: #9c9c9c;
+    --grid: #303030;
+    --axis: #474747;
+    --ring: rgba(255, 255, 255, 0.10);
+    --woodcutting: #338ced;
+    --thieving: #e76624;
+    --fishing: #00a888;
+    --attack: #d28e05;
+    --good: #0aac23;
+    --warning: #fbb315;
+    --critical: #dc3c3d;
+    --accent: #338ced;
+}
+@media (prefers-color-scheme: light) {
+    :root {
+        color-scheme: light;
+        --page: #f9f9f9;
+        --surface: #ffffff;
+        --surface-2: #f3f3f3;
+        --ink: #191919;
+        --ink-2: #666666;
+        --grid: #e7e7e7;
+        --axis: #c2c2c2;
+        --ring: rgba(11, 11, 11, 0.10);
+        --woodcutting: #257de0;
+        --thieving: #f47230;
+        --fishing: #00b894;
+        --attack: #f2a600;
+        --accent: #257de0;
+    }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+h2 { font-size: 13px; font-weight: 600; margin: 0 0 8px; }
+.muted { color: var(--ink-2); }
+.num { font-variant-numeric: tabular-nums; }
+.card { background: var(--surface); border: 1px solid var(--ring); border-radius: 8px; padding: 12px 14px; }
+
+/* top bar */
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 22px; padding: 10px 18px; background: var(--surface); border-bottom: 1px solid var(--ring); position: sticky; top: 0; z-index: 5; }
+header .title { font-weight: 700; font-size: 15px; margin-right: 6px; }
+.stat { display: flex; flex-direction: column; min-width: 70px; }
+.stat .label { font-size: 11px; color: var(--ink-2); }
+.stat .value { font-weight: 600; font-variant-numeric: tabular-nums; }
+.cost { margin-left: auto; min-width: 260px; }
+.meter { height: 6px; border-radius: 3px; background: var(--grid); overflow: hidden; margin-top: 4px; }
+.meter > div { height: 100%; background: var(--accent); }
+.meter.warn > div { background: var(--warning); }
+.meter.over > div { background: var(--critical); }
+
+/* layout */
+.layout { display: grid; grid-template-columns: 270px 1fr; gap: 14px; padding: 14px 18px 40px; max-width: 1500px; margin: 0 auto; }
+@media (max-width: 900px) { .layout { grid-template-columns: 1fr; } }
+aside { display: flex; flex-direction: column; gap: 8px; }
+.run { display: block; color: inherit; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--ring); background: var(--surface); }
+.run:hover { text-decoration: none; background: var(--surface-2); }
+.run.on { outline: 2px solid var(--accent); outline-offset: -1px; }
+.run .top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.run .name { font-weight: 600; }
+.run .levels { display: flex; gap: 10px; margin-top: 6px; font-variant-numeric: tabular-nums; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; vertical-align: 0; }
+.state { font-size: 11px; font-weight: 600; white-space: nowrap; }
+.state::before { margin-right: 4px; }
+.state.training::before { content: "●"; color: var(--good); }
+.state.stalled::before { content: "▲"; color: var(--warning); }
+.state.crashed::before { content: "■"; color: var(--critical); }
+.state.stopped::before { content: "○"; color: var(--ink-2); }
+nav.views { display: flex; gap: 6px; }
+nav.views a { padding: 4px 10px; border-radius: 6px; border: 1px solid var(--ring); color: var(--ink); }
+nav.views a.on { background: var(--surface-2); font-weight: 600; }
+
+/* alerts */
+.alerts { display: flex; flex-direction: column; gap: 4px; }
+.alert { display: grid; grid-template-columns: 74px 1fr auto; gap: 10px; align-items: baseline; padding: 6px 10px; border-radius: 6px; background: var(--surface-2); }
+.alert .lvl { font-size: 11px; font-weight: 700; }
+.alert .lvl::before { margin-right: 4px; }
+.alert.critical .lvl::before { content: "■"; color: var(--critical); }
+.alert.warning .lvl::before { content: "▲"; color: var(--warning); }
+.alert.info .lvl::before { content: "i"; color: var(--ink-2); font-style: italic; }
+
+/* run page */
+main { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.runhead { display: flex; flex-wrap: wrap; gap: 6px 22px; align-items: center; }
+.runhead .big { font-size: 18px; font-weight: 700; }
+.tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+@media (max-width: 1100px) { .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.tile .skill { display: flex; align-items: center; gap: 6px; font-weight: 600; }
+.tile .hero { font-size: 30px; font-weight: 600; margin: 4px 0 0; }
+.tile .row { display: flex; justify-content: space-between; align-items: end; gap: 8px; }
+.tile .sub { font-size: 12px; color: var(--ink-2); }
+.tile .pass { color: var(--good); font-weight: 700; }
+.meter.rate > div { background: var(--ink-2); }
+.grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+@media (max-width: 1100px) { .grid2, .grid3 { grid-template-columns: 1fr; } }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--ink-2); margin-bottom: 4px; }
+.legend .key-line { display: inline-block; width: 14px; height: 2px; vertical-align: 3px; margin-right: 5px; }
+.legend .dash { background: none !important; border-top: 2px dashed; height: 0; }
+.plot { position: relative; }
+svg.chart .grid line { stroke: var(--grid); stroke-width: 1; }
+svg.chart .tick { fill: var(--ink-2); font-size: 11px; font-variant-numeric: tabular-nums; }
+svg.chart .empty { fill: var(--ink-2); }
+svg.chart .ref { stroke: var(--ink-2); stroke-width: 1.5; stroke-dasharray: 6 4; }
+svg.chart .ref-label { fill: var(--ink-2); font-size: 11px; }
+svg.chart .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+svg.chart .end { stroke: var(--surface); stroke-width: 2; }
+svg.chart .cross { stroke: var(--axis); stroke-width: 1; }
+svg.chart rect:focus { outline: none; }
+svg.spark .spark-line { fill: none; stroke: var(--ink-2); stroke-width: 1.5; }
+.tip { position: absolute; pointer-events: none; background: var(--surface-2); border: 1px solid var(--ring); border-radius: 6px; padding: 6px 8px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,.35); white-space: nowrap; z-index: 3; }
+.tip-x { color: var(--ink-2); margin-bottom: 2px; }
+.tip-row { display: flex; align-items: center; gap: 6px; }
+.tip-row b { font-variant-numeric: tabular-nums; min-width: 40px; }
+.key-line { display: inline-block; width: 12px; height: 2px; }
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; font-weight: 600; color: var(--ink-2); font-size: 12px; padding: 4px 8px; border-bottom: 1px solid var(--axis); }
+td { padding: 4px 8px; border-bottom: 1px solid var(--grid); font-variant-numeric: tabular-nums; }
+td.r, th.r { text-align: right; }
+.share { position: relative; height: 8px; border-radius: 4px; background: var(--grid); min-width: 80px; }
+.share > div { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; }
+.where { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+@media (max-width: 1100px) { .where { grid-template-columns: 1fr; } }
+details summary { cursor: pointer; font-weight: 600; }
+pre { white-space: pre-wrap; word-break: break-all; font: 12px/1.45 ui-monospace, Menlo, monospace; color: var(--ink-2); margin: 8px 0 0; }
+.files { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.empty-state { padding: 40px; text-align: center; color: var(--ink-2); }
+.pick { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.pick label { display: flex; align-items: center; gap: 6px; }
+</style>
+</head>
+<body>
+<header>
+    <div class="title">Training</div>
+    <div class="stat"><span class="label">GPU</span><span class="value" id="mGpu">–</span></div>
+    <div class="stat"><span class="label">CPU</span><span class="value" id="mCpu">–</span></div>
+    <div class="stat"><span class="label">Memory</span><span class="value" id="mMem">–</span></div>
+    <div class="stat"><span class="label">Disk</span><span class="value" id="mDisk">–</span></div>
+    <div class="stat"><span class="label">Machine up</span><span class="value" id="mUp">–</span></div>
+    <div class="stat cost">
+        <span class="label" id="cLabel">Spend</span>
+        <span class="value" id="cValue">no guard running</span>
+        <div class="meter" id="cMeter" hidden><div></div></div>
+    </div>
+</header>
+
+<div class="layout">
+    <aside>
+        <nav class="views"><a href="#" id="navRuns">Runs</a><a href="#compare" id="navCompare">Compare</a></nav>
+        <div id="runs"></div>
+    </aside>
+    <main>
+        <section class="card" id="alertBox" hidden>
+            <h2 id="alertTitle">Alerts</h2>
+            <div class="alerts" id="alerts"></div>
+        </section>
+        <div id="view"></div>
+    </main>
+</div>
+
+<script type="module">
+import { lineChart, sparkline, compact } from '/chart.js';
+
+const SKILLS = ['woodcutting', 'thieving', 'fishing', 'attack'];
+const LABEL = { woodcutting: 'Woodcutting', thieving: 'Thieving', fishing: 'Fishing', attack: 'Attack' };
+const color = name => getComputedStyle(document.documentElement).getPropertyValue(`--${name}`).trim();
+const $ = id => document.getElementById(id);
+const make = (tag, props = {}, ...children) => {
+    const node = document.createElement(tag);
+    for (const [k, v] of Object.entries(props)) {
+        if (k === 'class') node.className = v;
+        else if (k === 'style') node.style.cssText = v;
+        else node[k] = v;
+    }
+    for (const c of children) if (c !== null && c !== undefined) node.append(c instanceof Node ? c : String(c));
+    return node;
+};
+const bytes = b => (b >= 2 ** 30 ? `${(b / 2 ** 30).toFixed(1)} GB` : `${Math.round(b / 2 ** 20)} MB`);
+const ago = t => {
+    if (!t) return '–';
+    const s = Date.now() / 1000 - t;
+    if (s < 90) return `${Math.round(s)} s ago`;
+    if (s < 5400) return `${Math.round(s / 60)} min ago`;
+    if (s < 172800) return `${(s / 3600).toFixed(1)} h ago`;
+    return `${Math.round(s / 86400)} days ago`;
+};
+const duration = s => (s < 3600 ? `${Math.round(s / 60)} min` : s < 172800 ? `${(s / 3600).toFixed(1)} h` : `${(s / 86400).toFixed(1)} days`);
+const keyDot = skill => make('span', { class: 'dot', style: `background:${color(skill)}` });
+
+let runs = [];
+let current = null; // the run on screen, with its detail
+const route = () => {
+    const h = location.hash.slice(1);
+    if (h === 'compare') return { view: 'compare' };
+    if (h.startsWith('run=')) return { view: 'run', name: decodeURIComponent(h.slice(4)) };
+    return { view: 'run', name: null };
+};
+
+async function get(url) {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`${url}: ${res.status}`);
+    return res.json();
+}
+
+// ---- top bar ----
+async function refreshMachine() {
+    const m = await get('/api/machine');
+    $('mGpu').textContent = m.gpu ? `${m.gpu.name.replace('NVIDIA ', '')} · ${m.gpu.util}% · ${bytes(m.gpu.memUsed)} / ${bytes(m.gpu.memTotal)}` : 'none';
+    $('mCpu').textContent = `${m.cpu.threads} threads · ${Math.round(m.cpu.load * 100)}%`;
+    $('mMem').textContent = `${bytes(m.memory.used)} / ${bytes(m.memory.total)}`;
+    $('mDisk').textContent = `${bytes(m.disk.used)} / ${bytes(m.disk.total)}`;
+    $('mUp').textContent = duration(m.uptime);
+    const c = m.cost;
+    const meter = $('cMeter');
+    if (!c) {
+        $('cLabel').textContent = 'Spend';
+        $('cValue').textContent = 'no guard running';
+        meter.hidden = true;
+        return;
+    }
+    const share = c.spent / c.cap;
+    const left = Math.max(0, (c.cap - c.spent) / c.rate);
+    $('cLabel').textContent = `Spend · $${c.rate.toFixed(3)}/h${c.dryRun ? ' · dry run' : ''}${c.guardRunning ? '' : ' · guard not running'}`;
+    $('cValue').textContent = c.state === 'watching' ? `$${c.spent.toFixed(2)} of $${c.cap} · ${duration(left * 3600)} left` : `$${c.spent.toFixed(2)} of $${c.cap} · ${c.state}`;
+    meter.hidden = false;
+    meter.className = 'meter' + (share >= 1 ? ' over' : share >= 0.8 ? ' warn' : '');
+    meter.firstElementChild.style.width = `${Math.min(100, share * 100)}%`;
+}
+
+// ---- runs list ----
+async function refreshRuns() {
+    runs = await get('/api/runs');
+    const r = route();
+    if (r.view === 'run' && !r.name && runs.length) location.replace(`#run=${encodeURIComponent(runs[0].name)}`);
+    $('navRuns').className = r.view === 'run' ? 'on' : '';
+    $('navCompare').className = r.view === 'compare' ? 'on' : '';
+    $('runs').replaceChildren(
+        ...(runs.length
+            ? runs.map(run => {
+                  const levels = run.latestLevels ?? {};
+                  return make('a', { class: 'run' + (r.name === run.name ? ' on' : ''), href: `#run=${encodeURIComponent(run.name)}` },
+                      make('div', { class: 'top' }, make('span', { class: 'name' }, run.name), make('span', { class: `state ${run.state}` }, run.state)),
+                      make('div', { class: 'muted' }, `${run.hours.toFixed(1)} h · update ${run.update.toLocaleString()} · ${ago(run.heartbeat)}`),
+                      run.latestLevels
+                          ? make('div', { class: 'levels', title: 'levels in the latest test from new accounts' }, ...SKILLS.map(s => make('span', {}, keyDot(s), levels[s] === null ? '–' : Math.round(levels[s]))))
+                          : make('div', { class: 'muted' }, 'not tested yet'));
+              })
+            : [make('div', { class: 'empty-state' }, 'No runs yet under rl/out.')])
+    );
+}
+
+// ---- alerts ----
+async function refreshAlerts() {
+    const list = (await get('/api/alerts')).filter(a => Date.now() / 1000 - a.time < 86400);
+    const box = $('alertBox');
+    box.hidden = !list.length;
+    if (!list.length) return;
+    const rank = { critical: 0, warning: 1, info: 2 };
+    list.sort((a, b) => rank[a.level] - rank[b.level] || b.time - a.time);
+    const counts = ['critical', 'warning'].map(l => [l, list.filter(a => a.level === l).length]).filter(([, n]) => n).map(([l, n]) => `${n} ${l}`).join(', ');
+    $('alertTitle').textContent = `Alerts in the last day${counts ? ` · ${counts}` : ''}`;
+    $('alerts').replaceChildren(...list.slice(0, 8).map(a =>
+        make('div', { class: `alert ${a.level}` }, make('span', { class: 'lvl' }, a.level), make('span', {}, a.run ? `${a.run}: ${a.message}` : a.message), make('span', { class: 'muted' }, ago(a.time)))
+    ));
+}
+
+// ---- run page ----
+function chartCard(title, note, draw, legend) {
+    const plot = make('div', { class: 'plot' });
+    const card = make('section', { class: 'card' }, make('h2', {}, title), note ? make('div', { class: 'muted', style: 'margin:-4px 0 6px;font-size:12px' }, note) : null, legend ?? null, plot);
+    requestAnimationFrame(() => draw(plot));
+    return card;
+}
+const skillLegend = (extra = []) => make('div', { class: 'legend' },
+    ...SKILLS.map(s => make('span', {}, make('span', { class: 'key-line', style: `background:${color(s)}` }), LABEL[s])),
+    ...extra.map(([name, cls]) => make('span', {}, make('span', { class: `key-line ${cls}`, style: `border-color:${color('ink-2')}` }), name)));
+
+function tiles(d) {
+    const evals = d.evals;
+    const latest = evals.at(-1);
+    return make('div', { class: 'tiles' }, ...SKILLS.map(s => {
+        const now = latest?.skills[s];
+        const best = Math.max(0, ...evals.map(e => e.skills[s]?.level ?? 0));
+        const gate = d.gate[s];
+        const need = gate ? d.xp99 / gate : null;
+        const rate = now ? now.xpPerTick.reduce((a, b) => a + b, 0) / now.xpPerTick.length : null;
+        const spark = make('div');
+        requestAnimationFrame(() => sparkline(spark, evals.map(e => e.skills[s]?.level ?? null), color(s), { max: 99 }));
+        return make('section', { class: 'card tile' },
+            make('div', { class: 'skill' }, keyDot(s), LABEL[s], now?.pass ? make('span', { class: 'pass' }, '✓ passes') : null),
+            make('div', { class: 'row' },
+                make('div', {},
+                    make('div', { class: 'hero', title: 'mean level of the test accounts' }, now ? Math.round(now.level) : '–'),
+                    make('div', { class: 'sub' }, now ? `${now.levels.join(', ')} · best ${best ? Math.round(best) : '–'}` : 'not tested yet')),
+                spark),
+            make('div', { class: 'sub', style: 'margin-top:8px' }, rate === null ? 'XP per tick –' : need ? `${compact(rate)} of ${compact(need)} XP per tick needed` : `${compact(rate)} XP per tick · any speed passes`),
+            need && rate !== null ? make('div', { class: 'meter rate' }, make('div', { style: `width:${Math.min(100, (100 * rate) / need)}%` })) : null,
+            make('div', { class: 'sub', style: 'margin-top:6px' }, gate ? `gate: 99 within ${gate.toLocaleString()} ticks` : 'gate: 99 at any speed'));
+    }));
+}
+
+function whereTables(d) {
+    if (!d.where) return null;
+    return make('section', { class: 'card' },
+        make('h2', {}, `Where the ticks go · latest test (update ${d.whereUpdate?.toLocaleString() ?? '–'})`),
+        make('div', { class: 'muted', style: 'margin:-4px 0 8px;font-size:12px' }, 'Top actions over all test accounts. XP shows up on the action after the one that earned it when the game pays it a tick later, as with pickpocketing.'),
+        make('div', { class: 'where' }, ...SKILLS.filter(s => d.where[s]).map(s => {
+            const w = d.where[s];
+            return make('div', {},
+                make('h2', {}, keyDot(s), LABEL[s]),
+                make('table', {},
+                    make('thead', {}, make('tr', {}, make('th', {}, 'Action'), make('th', { class: 'r' }, 'Ticks'), make('th', {}, 'Share'), make('th', { class: 'r' }, 'Clicks'), make('th', { class: 'r' }, 'XP'))),
+                    make('tbody', {}, ...w.rows.map(row => make('tr', {},
+                        make('td', {}, row.action),
+                        make('td', { class: 'r' }, row.ticks.toLocaleString()),
+                        make('td', {}, make('div', { class: 'share', title: `${Math.round((100 * row.ticks) / w.ticks)}% of the ticks` }, make('div', { style: `width:${(100 * row.ticks) / w.ticks}%;background:${color(s)}` }))),
+                        make('td', { class: 'r' }, row.clicks.toLocaleString()),
+                        make('td', { class: 'r' }, compact(row.xp)))))));
+        })));
+}
+
+function evalTable(d) {
+    if (!d.evals.length) return null;
+    return make('section', { class: 'card' },
+        make('details', {},
+            make('summary', {}, `All tests (${d.evals.length})`),
+            make('table', { style: 'margin-top:8px' },
+                make('thead', {}, make('tr', {}, make('th', {}, 'Tested'), make('th', { class: 'r' }, 'Hours'), make('th', { class: 'r' }, 'Update'), make('th', { class: 'r' }, 'Score'),
+                    ...SKILLS.map(s => make('th', {}, LABEL[s])))),
+                make('tbody', {}, ...d.evals.slice().reverse().map(e => make('tr', {},
+                    make('td', {}, new Date(e.time * 1000).toLocaleString()),
+                    make('td', { class: 'r' }, e.hours === null || e.hours === undefined ? '–' : e.hours.toFixed(2)),
+                    make('td', { class: 'r' }, e.update?.toLocaleString() ?? '–'),
+                    make('td', { class: 'r' }, `${e.score}${e.best ? ' ★' : ''}`),
+                    ...SKILLS.map(s => make('td', {}, e.skills[s] ? `${e.skills[s].levels.join(', ')}${e.skills[s].to99.some(Boolean) ? ` (99 at ${e.skills[s].to99.filter(Boolean).join(', ')})` : ''}` : '–'))))))));
+}
+
+function details(d) {
+    const meta = d.metas.at(-1) ?? {};
+    return make('section', { class: 'card' },
+        make('h2', {}, 'Run'),
+        make('div', { class: 'files' }, ...d.files.map(f => make('a', { href: `/api/runs/${encodeURIComponent(d.name)}/files/${f.name}`, download: '' }, `${f.name} (${bytes(f.bytes)})`))),
+        make('details', { style: 'margin-top:8px' },
+            make('summary', {}, `Settings and machine (${d.metas.length} start${d.metas.length === 1 ? '' : 's'})`),
+            make('pre', {}, JSON.stringify({ commit: meta.commit, dirty: meta.dirty, host: meta.host, device: meta.device, gpu: meta.gpu, cpu: meta.cpu, threads: meta.threads, args: meta.args }, null, 2))));
+}
+
+function renderRun(d) {
+    const hours = d.series.hours;
+    const evals = d.evals;
+    const evx = evals.map(e => e.hours ?? null);
+    const lines = (key, opts = {}) => SKILLS.map(s => ({ name: LABEL[s], color: color(s), values: d.series[`${s}.${key}`], ...opts }));
+    const meta = d.metas.at(-1) ?? {};
+    const head = make('section', { class: 'card runhead' },
+        make('span', { class: 'big' }, d.name),
+        make('span', { class: `state ${d.state}` }, d.state + (d.reason && d.state !== 'training' ? ` · ${d.reason}` : '')),
+        make('span', { class: 'muted num' }, `${d.hours.toFixed(2)} h trained · update ${d.update.toLocaleString()} · ${compact(d.ticks)} ticks · ${d.ticksPerSecond ?? '–'} ticks/s`),
+        make('span', { class: 'muted' }, `heartbeat ${ago(d.heartbeat)}${d.phase ? ` (${d.phase})` : ''}`),
+        make('span', { class: 'muted' }, `${meta.commit ? `commit ${meta.commit}${meta.dirty ? ' + changes' : ''}` : ''}${meta.gpu ? ` · ${meta.gpu}` : ''}`),
+        make('span', { class: 'muted' }, d.evaluating ? 'evaluator running' : 'evaluator not running'));
+    const health = [
+        ['Entropy', 'entropy', []],
+        ['KL per update', 'kl', [{ value: 0.05, label: 'alert' }]],
+        ['Learning rate', 'lr', []],
+        ['Critic loss', 'critic', []],
+        ['Imitation signal', 'imitate', []]
+    ];
+    const explore = [['Things seen', 'seen'], ['Saved finds', 'found'], ['Explorer ticks', 'explored']];
+    $('view').replaceChildren(
+        head,
+        tiles(d),
+        make('div', { class: 'grid2' },
+            chartCard('Levels in tests from new accounts', 'mean of the test accounts, 8,000 ticks each', p =>
+                lineChart(p, { x: evx, series: SKILLS.map(s => ({ name: LABEL[s], color: color(s), values: evals.map(e => e.skills[s]?.level ?? null) })), refs: [{ value: 99, label: 'max' }], yMin: 0, yMax: 99, yFormat: v => compact(v) }), skillLegend()),
+            chartCard('XP per tick in practice', 'solid: all practice; dashed: practice from a new account', p =>
+                lineChart(p, { x: hours, series: [...lines('practice'), ...lines('fromNew', { dash: true }).map(s => ({ ...s, name: `${s.name} from new` }))] }), skillLegend([['from a new account', 'dash']]))),
+        make('div', { class: 'grid2' },
+            chartCard('Ticks per second', 'game ticks played by the learner per wall-clock second, averaged over 10 updates', p =>
+                lineChart(p, { x: hours, series: [{ name: 'ticks/s', color: color('accent'), values: d.series.ticksPerSecond }] })),
+            chartCard('Seconds per update', 'averaged over 10 updates', p =>
+                lineChart(p, { x: hours, series: [{ name: 'Playing', color: color('woodcutting'), values: d.series.playSeconds }, { name: 'Learning', color: color('thieving'), values: d.series.learnSeconds }] }),
+                make('div', { class: 'legend' }, make('span', {}, make('span', { class: 'key-line', style: `background:${color('woodcutting')}` }), 'Playing'), make('span', {}, make('span', { class: 'key-line', style: `background:${color('thieving')}` }), 'Learning')))),
+        make('div', { class: 'grid3' }, ...health.slice(0, 3).map(([title, key, refs]) => chartCard(title, null, p => lineChart(p, { x: hours, series: [{ name: title, color: color('accent'), values: d.series[key] }], refs, height: 150 })))),
+        make('div', { class: 'grid3' },
+            ...health.slice(3).map(([title, key, refs]) => chartCard(title, null, p => lineChart(p, { x: hours, series: [{ name: title, color: color('accent'), values: d.series[key] }], refs, height: 150 }))),
+            chartCard('Best level in the archive', 'highest level any saved game has reached', p => lineChart(p, { x: hours, series: lines('archiveLevel'), yMin: 0, yMax: 99, height: 150, step: true }))),
+        make('div', { class: 'grid3' }, ...explore.map(([title, key]) => chartCard(title, null, p => lineChart(p, { x: hours, series: [{ name: title, color: color('accent'), values: d.series[key] }], height: 150 })))),
+        ...[whereTables(d), evalTable(d), details(d)].filter(Boolean)
+    );
+}
+
+// ---- compare ----
+const picked = new Set(JSON.parse(localStorage.getItem('compare') ?? '[]'));
+const RUN_COLORS = ['woodcutting', 'thieving', 'fishing', 'attack'];
+async function renderCompare() {
+    const names = runs.map(r => r.name);
+    for (const n of [...picked]) if (!names.includes(n)) picked.delete(n);
+    if (!picked.size) names.slice(0, 3).forEach(n => picked.add(n));
+    const chosen = names.filter(n => picked.has(n)).slice(0, 4); // 4 colours at most; past that, compare in turns
+    const data = await Promise.all(chosen.map(n => get(`/api/runs/${encodeURIComponent(n)}`)));
+    const pick = make('section', { class: 'card' },
+        make('h2', {}, 'Runs to compare (up to 4)'),
+        make('div', { class: 'pick' }, ...names.map(n => {
+            const box = make('input', { type: 'checkbox', checked: picked.has(n) });
+            box.addEventListener('change', () => {
+                box.checked ? picked.add(n) : picked.delete(n);
+                localStorage.setItem('compare', JSON.stringify([...picked]));
+                renderCompare();
+            });
+            return make('label', {}, box, n);
+        })));
+    const legend = make('div', { class: 'legend' }, ...chosen.map((n, i) => make('span', {}, make('span', { class: 'key-line', style: `background:${color(RUN_COLORS[i])}` }), n)));
+    $('view').replaceChildren(pick,
+        make('div', { class: 'grid2' }, ...SKILLS.map(s => chartCard(`${LABEL[s]}: test level`, 'by hours trained', p => compareChart(p, data, s), legend.cloneNode(true)))));
+}
+// runs are tested at different hours: merge their x values and leave gaps
+function compareChart(plot, data, skill) {
+    const xs = [...new Set(data.flatMap(d => d.evals.map(e => e.hours).filter(h => h !== null && h !== undefined)))].sort((a, b) => a - b);
+    const series = data.map((d, i) => {
+        const at = new Map(d.evals.map(e => [e.hours, e.skills[skill]?.level ?? null]));
+        return { name: d.name, color: color(RUN_COLORS[i]), values: xs.map(x => (at.has(x) ? at.get(x) : null)) };
+    });
+    // draw each run through the others' x values, from its own points
+    for (const s of series) {
+        const known = s.values.map((v, i) => [xs[i], v]).filter(p => p[1] !== null);
+        s.values = xs.map(x => {
+            const after = known.findIndex(p => p[0] >= x);
+            if (after < 0 || (after === 0 && known[0][0] > x)) return null;
+            if (known[after][0] === x) return known[after][1];
+            const [a, b] = [known[after - 1], known[after]];
+            return a[1] + ((b[1] - a[1]) * (x - a[0])) / (b[0] - a[0]);
+        });
+    }
+    lineChart(plot, { x: xs, series, refs: [{ value: 99, label: 'max' }], yMin: 0, yMax: 99 });
+}
+
+// ---- loop ----
+let busy = false;
+async function refresh() {
+    if (busy) return;
+    busy = true;
+    try {
+        await Promise.all([refreshMachine(), refreshRuns(), refreshAlerts()]);
+        const r = route();
+        if (r.view === 'compare') {
+            if (current?.view !== 'compare') {
+                current = { view: 'compare' };
+                await renderCompare();
+            }
+        } else if (r.name) {
+            const d = await get(`/api/runs/${encodeURIComponent(r.name)}`);
+            const changed = !current || current.name !== d.name || current.update !== d.update || current.evals !== d.evals.length || current.state !== d.state;
+            if (changed) {
+                // keep the frame while redrawing: same layout, new numbers
+                const y = scrollY;
+                renderRun(d);
+                requestAnimationFrame(() => scrollTo(0, y));
+                current = { view: 'run', name: d.name, update: d.update, evals: d.evals.length, state: d.state };
+            }
+        } else {
+            $('view').replaceChildren(make('div', { class: 'card empty-state' }, 'Start a run with rl/train.py and it will show up here.'));
+        }
+    } catch (err) {
+        console.error(err);
+    } finally {
+        busy = false;
+    }
+}
+addEventListener('hashchange', () => {
+    current = null;
+    refresh();
+});
+let width = innerWidth;
+addEventListener('resize', () => {
+    if (Math.abs(innerWidth - width) < 40) return;
+    width = innerWidth;
+    current = null;
+    refresh();
+});
+refresh();
+setInterval(refresh, 5000);
+</script>
+</body>
+</html>
